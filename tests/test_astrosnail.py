@@ -952,3 +952,21 @@ class TestHeadToHeadBaselineSuperiority:
             f"than StandardDampedLSQR_RSD baseline ({smear_base:.4f})"
         )
         assert smear_as <= 0.20, f"AstroSnail smearing error {smear_as:.4f} must meet precision bound <= 0.20"
+
+
+def test_local_native_arena_64b_alignment_and_zero_webgl_claims():
+    """Verify local NativeAstroSnailArena is 64-byte aligned and studio has zero false WebGL2 claims."""
+    import ctypes
+    from pathlib import Path
+    from astrosnail._native import NativeAstroSnailArena
+
+    arena = NativeAstroSnailArena(use_global=False)
+    addr = ctypes.addressof(arena._arena_ptr.contents)
+    assert addr % 64 == 0, f"Local AstroSnailArena address {hex(addr)} is not 64-byte aligned"
+    arena.reset()
+
+    repo_root = Path(__file__).resolve().parent.parent
+    studio_html = (repo_root / "studio" / "astrosnail_portable_studio.html").read_text(encoding="utf-8")
+    assert "webgl" not in studio_html.lower(), "Studio uses 2D Canvas and must not claim WebGL/WebGL2"
+    assert "astrosnail_core.h" in studio_html, "Studio must embed C-ABI header export parity"
+

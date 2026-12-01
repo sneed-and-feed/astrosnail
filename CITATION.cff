@@ -1,8 +1,8 @@
 cff-version: 1.2.0
 message: "If you use AstroSnail in your research or observatory pipelines, please cite it using the metadata below."
 title: "AstroSnail: Time-Domain Astrophysics Outlier Engine & 3D Cosmic-Web Workstation"
-version: 0.2.0
-date-released: 2026-11-03
+version: 0.2.1
+date-released: 2026-11-30
 authors:
   - family-names: "Cohen"
     given-names: "Noah"

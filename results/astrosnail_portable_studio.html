@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>ASTROSNAIL // Portable Observatory Studio & 3D WebGL2 Workstation (v0.1.0)</title>
+  <title>ASTROSNAIL // Portable Observatory Studio & 3D HTML5 Canvas Workstation (v0.2.1)</title>
   <style>
     /* -------------------------------------------------------------
        OBSERVATORY VOID DESIGN SYSTEM (MIL-STD-3009 Class B Dark Mode)
@@ -555,6 +555,35 @@
       font-size: 10px;
       color: var(--text-muted);
     }
+
+    canvas {
+      touch-action: none;
+    }
+
+    @media (max-width: 1120px) {
+      .annunciator-strip {
+        flex-wrap: wrap;
+        height: auto;
+        padding: 6px 10px;
+        gap: 6px;
+      }
+      .brand-group .pill {
+        font-size: 9px;
+        padding: 2px 6px;
+      }
+    }
+
+    @media (max-width: 780px) {
+      html, body {
+        overflow-y: auto;
+      }
+      .observatory-grid {
+        grid-template-columns: 1fr !important;
+        grid-template-rows: repeat(4, minmax(320px, 1fr)) !important;
+        height: auto !important;
+        min-height: calc(100vh - 96px);
+      }
+    }
   </style>
 </head>
 <body>
@@ -562,7 +591,7 @@
   <!-- Header Annunciator Strip -->
   <header class="annunciator-strip">
     <div class="brand-group">
-      <div class="brand-logo">ASTROSNAIL <span class="version-tag">v0.1.0</span></div>
+      <div class="brand-logo">ASTROSNAIL <span class="version-tag">v0.2.1</span></div>
       <div class="pill ok" id="pill-theorems">LEAN 4: 9/9 PASS</div>
       <div class="pill blue" id="pill-sram">SRAM: &lt; 1.50 MB</div>
       <div class="pill cyan" id="pill-drift">RADIAL DRIFT: 0.000e+00</div>
@@ -615,6 +644,7 @@
       <button class="btn layout-btn" data-layout="solo-d" title="Solo Quad D (Key: 4)">D</button>
       <button id="btn-export-png" class="btn" title="Export Snapshot PNG">PNG</button>
       <button id="btn-export-json" class="btn" title="Export Scenario JSON">JSON</button>
+      <button id="btn-export-header" class="btn" title="Export ANSI C99/C11/C++17 Header (astrosnail_core.h)">.H</button>
       <button id="btn-shortcuts" class="btn" title="Keyboard Shortcuts & Controls (?)">?</button>
     </div>
   </header>
@@ -930,7 +960,7 @@
         [canvasA, canvasB, canvasC, canvasD].forEach(c => {
           if (!c || !c.parentElement) return;
           const rect = c.parentElement.getBoundingClientRect();
-          const dpr = window.devicePixelRatio || 1;
+          const dpr = Math.min(2.0, window.devicePixelRatio || 1);
           const rawW = rect.width > 10 ? rect.width : (c.parentElement.clientWidth || 600);
           const rawH = rect.height > 10 ? rect.height : (c.parentElement.clientHeight || 320);
           const w = Math.max(64, Math.floor(rawW * dpr));
@@ -2272,7 +2302,7 @@
         const dx = e.clientX - STATE.mouse.lastX;
         const dy = e.clientY - STATE.mouse.lastY;
         if (STATE.mouse.isPanning) {
-          const dpr = window.devicePixelRatio || 1;
+          const dpr = Math.min(2.0, window.devicePixelRatio || 1);
           STATE.camera.panX += dx * dpr;
           STATE.camera.panY += dy * dpr;
         } else {
@@ -2285,6 +2315,45 @@
         STATE.mouse.lastY = e.clientY;
         renderQuadC();
       });
+      // Touch / Pen Pointer Events for Quad C (1-finger orbit, 2-finger pinch zoom)
+      const activeTouchPointersC = new Map();
+      let lastPinchDistC = 0;
+      canvasC.addEventListener("pointerdown", e => {
+        if (e.pointerType === "mouse") return;
+        activeTouchPointersC.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (canvasC.setPointerCapture) { try { canvasC.setPointerCapture(e.pointerId); } catch (_) {} }
+        if (activeTouchPointersC.size === 2) {
+          const pts = Array.from(activeTouchPointersC.values());
+          lastPinchDistC = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        }
+      });
+      canvasC.addEventListener("pointermove", e => {
+        if (e.pointerType === "mouse" || !activeTouchPointersC.has(e.pointerId)) return;
+        const prev = activeTouchPointersC.get(e.pointerId);
+        activeTouchPointersC.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (activeTouchPointersC.size === 1) {
+          const invX = STATE.camera.invertX ? -1.0 : 1.0;
+          const invY = STATE.camera.invertY ? -1.0 : 1.0;
+          STATE.camera.yaw -= (e.clientX - prev.x) * 0.01 * invX;
+          STATE.camera.pitch = Math.max(-1.45, Math.min(1.45, STATE.camera.pitch + (e.clientY - prev.y) * 0.01 * invY));
+          renderQuadC();
+        } else if (activeTouchPointersC.size === 2) {
+          const pts = Array.from(activeTouchPointersC.values());
+          const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+          if (lastPinchDistC > 0) {
+            STATE.camera.dist = Math.max(25.0, Math.min(200.0, STATE.camera.dist + (dist - lastPinchDistC) * 0.25));
+            renderQuadC();
+          }
+          lastPinchDistC = dist;
+        }
+      });
+      const endTouchPointerC = e => {
+        if (e.pointerType === "mouse") return;
+        activeTouchPointersC.delete(e.pointerId);
+        if (activeTouchPointersC.size < 2) lastPinchDistC = 0;
+      };
+      canvasC.addEventListener("pointerup", endTouchPointerC);
+      canvasC.addEventListener("pointercancel", endTouchPointerC);
       canvasC.addEventListener("wheel", e => {
         e.preventDefault();
         STATE.camera.dist = Math.max(25.0, Math.min(200.0, STATE.camera.dist + (e.deltaY > 0 ? -4.5 : 4.5)));
@@ -2811,7 +2880,7 @@
             cctx.fillRect(0, 0, comp.width, comp.height);
             cctx.fillStyle = "#00f0ff";
             cctx.font = "bold 13px monospace";
-            cctx.fillText(`ASTROSNAIL v0.1.0 // SCENARIO: ${STATE.activeScenarioId} // FRAME: ${STATE.currentFrame} // BOOST: ${STATE.boost.toFixed(1)}x`, 12, 22);
+            cctx.fillText(`ASTROSNAIL v0.2.1 // SCENARIO: ${STATE.activeScenarioId} // FRAME: ${STATE.currentFrame} // BOOST: ${STATE.boost.toFixed(1)}x`, 12, 22);
             cctx.drawImage(canvasA, 4, 34, qw, qh);
             cctx.drawImage(canvasB, qw + 8, 34, qw, qh);
             cctx.drawImage(canvasC, 4, qh + 38, qw, qh);
@@ -2831,6 +2900,18 @@
         link.href = dataStr;
         link.click();
       });
+
+      const ASTROSNAIL_C_HEADER_SOURCE = "/**\n * @file astrosnail_core.h\n * @brief Unified ANSI C-ABI Header for sneed-and-feed/astrosnail.\n *\n * Exposes allocation-free static AstroSnailArena geometry (< 1.50 MB fixed SRAM),\n * SIMD-accelerated astrophysics and cosmology kernels, Pass-2 Float32 ULP\n * spherical polish, and zero-copy ctypes FFI bindings.\n *\n * Synced to triad-core and formalization/OcclusionTriad.lean (0 sorry).\n * License: CC0-1.0 (Public Domain)\n */\n\n#ifndef ASTROSNAIL_CORE_H\n#define ASTROSNAIL_CORE_H\n\n#include <stddef.h>\n#include <stdint.h>\n\n#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n/* Alignment, visibility, and static-assertion macros for C99/C11/C++17 */\n#if defined(_MSC_VER)\n  #define ASTROSNAIL_ALIGN64 __declspec(align(64))\n  #define ASTROSNAIL_STRUCT_ALIGN64 __declspec(align(64))\n  #define ASTROSNAIL_API __declspec(dllexport)\n#elif defined(__cplusplus) && __cplusplus >= 201103L\n  #define ASTROSNAIL_ALIGN64 alignas(64)\n  #define ASTROSNAIL_STRUCT_ALIGN64 alignas(64)\n  #if defined(__GNUC__) || defined(__clang__)\n    #define ASTROSNAIL_API __attribute__((visibility(\"default\")))\n  #else\n    #define ASTROSNAIL_API\n  #endif\n#elif defined(__GNUC__) || defined(__clang__)\n  #define ASTROSNAIL_ALIGN64 __attribute__((aligned(64)))\n  #define ASTROSNAIL_STRUCT_ALIGN64 __attribute__((aligned(64)))\n  #define ASTROSNAIL_API __attribute__((visibility(\"default\")))\n#else\n  #define ASTROSNAIL_ALIGN64\n  #define ASTROSNAIL_STRUCT_ALIGN64\n  #define ASTROSNAIL_API\n#endif\n\n#if defined(__cplusplus) && __cplusplus >= 201103L\n  #define ASTROSNAIL_STATIC_ASSERT(cond, msg) static_assert((cond), msg)\n#elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L\n  #define ASTROSNAIL_STATIC_ASSERT(cond, msg) _Static_assert((cond), msg)\n#else\n  #define ASTROSNAIL_STATIC_ASSERT_CAT_(a, b) a##b\n  #define ASTROSNAIL_STATIC_ASSERT_CAT(a, b) ASTROSNAIL_STATIC_ASSERT_CAT_(a, b)\n  #define ASTROSNAIL_STATIC_ASSERT(cond, msg) \\\n      typedef char ASTROSNAIL_STATIC_ASSERT_CAT(astrosnail_static_assert_, __LINE__)[(cond) ? 1 : -1]\n#endif\n\n/* ========================================================================= */\n/* Geometry Constants                                                       */\n/* ========================================================================= */\n\n#define ASTROSNAIL_SPATIAL_DIM 128\n#define ASTROSNAIL_MAX_PIXELS (128 * 128)\n#define ASTROSNAIL_RING_BUFFER_FRAMES 8\n#define ASTROSNAIL_RING_BUFFER_SIZE (ASTROSNAIL_MAX_PIXELS * ASTROSNAIL_RING_BUFFER_FRAMES)\n#define ASTROSNAIL_MAX_MEDOIDS 24\n#define ASTROSNAIL_ROPE_FEAT_DIM 8\n#define ASTROSNAIL_SO8_DIM 8\n#define ASTROSNAIL_SO8_TENSOR_SIZE (8 * 8 * 8)\n#define ASTROSNAIL_GRID_Z 32\n#define ASTROSNAIL_GRID_Y 24\n#define ASTROSNAIL_GRID_X 24\n#define ASTROSNAIL_COSMIC_VOXELS (32 * 24 * 24)\n#define ASTROSNAIL_Z_SLAB_CHUNK 16\n#define ASTROSNAIL_MAX_SKEWERS 16\n#define ASTROSNAIL_ROTOR_SO6_DIM 6\n#define ASTROSNAIL_ARENA_TOTAL_BYTES 1012352\n\n/* Discrete Morse Classification Codes */\n#define ASTROSNAIL_MORSE_NOMINAL 0\n#define ASTROSNAIL_MORSE_PENDING_IMPULSE 1\n#define ASTROSNAIL_MORSE_CONFIRMED_TRANSIENT 2\n#define ASTROSNAIL_MORSE_GLINT_REJECTED 3\n\n/* ========================================================================= */\n/* Core Subsystem Data Structures                                           */\n/* ========================================================================= */\n\n/**\n * @brief 1-Sample Causal Deferral Discrete Morse Gate State (64 bytes).\n */\ntypedef struct {\n    float v_curr;\n    float v_prev1;\n    float v_prev2;\n    float pending_v;\n    float pending_prev;\n    float variance;\n    float noise_std;\n    float sigma_thresh;\n    double pending_timestamp;\n    int32_t gate_status;\n    uint32_t confirmed_transient_count;\n    uint32_t glint_rejected_count;\n    uint32_t total_steps;\n    uint32_t initialized;\n    uint8_t _pad[4];\n} AstroSnailMorseState;\n\n/**\n * @brief Real-Time Telemetry Metrics HUD (64 bytes).\n */\ntypedef struct {\n    float fps;\n    uint32_t execution_cycles;\n    float cosmic_ray_spike_recovery_rate;\n    float glint_rejection_rate;\n    float max_radial_drift;\n    float max_trace_residual;\n    uint32_t active_generators_count;\n    float parity_residual_f32;\n    uint8_t _pad[32];\n} AstroSnailTelemetry;\n\n/**\n * @brief Universal Static Arena (< 1.50 MB fixed SRAM, 0 heap allocations).\n * Pairwise byte-disjoint, 64-byte aligned sub-buffers.\n * Total size: exactly 1,012,352 bytes.\n */\ntypedef struct ASTROSNAIL_STRUCT_ALIGN64 {\n    float spatial_input[ASTROSNAIL_MAX_PIXELS];                 /* 65,536 B (offset 0) */\n    float spatial_prev[ASTROSNAIL_MAX_PIXELS];                  /* 65,536 B (offset 65,536) */\n    float salience_map[ASTROSNAIL_MAX_PIXELS];                  /* 65,536 B (offset 131,072) */\n    float curl_buffer[ASTROSNAIL_MAX_PIXELS];                   /* 65,536 B (offset 196,608) */\n    float ring_buffer[ASTROSNAIL_RING_BUFFER_SIZE];             /* 524,288 B (offset 262,144) */\n    uint8_t mask_clock[ASTROSNAIL_MAX_PIXELS];                  /* 16,384 B (offset 786,432) */\n    uint8_t mask_nope[ASTROSNAIL_MAX_PIXELS];                   /* 16,384 B (offset 802,816) */\n    uint8_t mask_spike[ASTROSNAIL_MAX_PIXELS];                  /* 16,384 B (offset 819,200) */\n    float cosmic_density[ASTROSNAIL_COSMIC_VOXELS];             /* 73,728 B (offset 835,584) */\n    float cosmic_phi[ASTROSNAIL_COSMIC_VOXELS];                 /* 73,728 B (offset 909,312) */\n    uint8_t cosmic_void_mask[ASTROSNAIL_COSMIC_VOXELS];         /* 18,432 B (offset 983,040) */\n    float skewer_flux[ASTROSNAIL_MAX_SKEWERS * ASTROSNAIL_GRID_Z]; /* 2,048 B (offset 1,001,472) */\n    int32_t skewer_coords[ASTROSNAIL_MAX_SKEWERS * 2 + 32];     /* 256 B (offset 1,003,520) */\n    float triad_tensor_w[ASTROSNAIL_SO8_TENSOR_SIZE];           /* 2,048 B (offset 1,003,776) */\n    float cascade_w_rec[ASTROSNAIL_SO8_TENSOR_SIZE];            /* 2,048 B (offset 1,005,824) */\n    float medoid_coords_yx[64];                                 /* 256 B (offset 1,007,872) */\n    float medoid_features[192];                                 /* 768 B (offset 1,008,128) */\n    float causal_transition[24 * 24];                           /* 2,304 B (offset 1,008,896) */\n    double rotor_so6_m[40];                                     /* 320 B (offset 1,011,200) */\n    double rotor_c_base[40];                                    /* 320 B (offset 1,011,520) */\n    double rotor_c_rot[40];                                     /* 320 B (offset 1,011,840) */\n    AstroSnailMorseState morse_state;                           /* 64 B (offset 1,012,160) */\n    AstroSnailTelemetry telemetry;                              /* 64 B (offset 1,012,224) */\n    uint32_t step_counter;                                      /* 4 B (offset 1,012,288) */\n    uint32_t num_medoids;                                       /* 4 B */\n    uint32_t ring_head;                                         /* 4 B */\n    uint32_t width;                                             /* 4 B */\n    uint32_t height;                                            /* 4 B */\n    uint32_t n_skewers;                                         /* 4 B */\n    float last_radial_drift;                                    /* 4 B */\n    float last_trace_residual;                                  /* 4 B */\n    uint8_t _pad[32];                                           /* 32 B (total: 1,012,352 B) */\n} AstroSnailArena;\n\n/* Compile-time static assertions for C99, C11, and C++11+ */\nASTROSNAIL_STATIC_ASSERT(sizeof(AstroSnailMorseState) == 64, \"AstroSnailMorseState must be 64 bytes\");\nASTROSNAIL_STATIC_ASSERT(sizeof(AstroSnailTelemetry) == 64, \"AstroSnailTelemetry must be 64 bytes\");\nASTROSNAIL_STATIC_ASSERT(sizeof(AstroSnailArena) == ASTROSNAIL_ARENA_TOTAL_BYTES, \"AstroSnailArena size mismatch\");\nASTROSNAIL_STATIC_ASSERT(offsetof(AstroSnailArena, spatial_input) == 0, \"spatial_input offset\");\nASTROSNAIL_STATIC_ASSERT(offsetof(AstroSnailArena, spatial_prev) == 65536, \"spatial_prev offset\");\nASTROSNAIL_STATIC_ASSERT(offsetof(AstroSnailArena, salience_map) == 131072, \"salience_map offset\");\nASTROSNAIL_STATIC_ASSERT(offsetof(AstroSnailArena, curl_buffer) == 196608, \"curl_buffer offset\");\nASTROSNAIL_STATIC_ASSERT(offsetof(AstroSnailArena, ring_buffer) == 262144, \"ring_buffer offset\");\nASTROSNAIL_STATIC_ASSERT(offsetof(AstroSnailArena, mask_clock) == 786432, \"mask_clock offset\");\nASTROSNAIL_STATIC_ASSERT(offsetof(AstroSnailArena, mask_nope) == 802816, \"mask_nope offset\");\nASTROSNAIL_STATIC_ASSERT(offsetof(AstroSnailArena, mask_spike) == 819200, \"mask_spike offset\");\nASTROSNAIL_STATIC_ASSERT(offsetof(AstroSnailArena, cosmic_density) == 835584, \"cosmic_density offset\");\nASTROSNAIL_STATIC_ASSERT(offsetof(AstroSnailArena, cosmic_phi) == 909312, \"cosmic_phi offset\");\nASTROSNAIL_STATIC_ASSERT(offsetof(AstroSnailArena, cosmic_void_mask) == 983040, \"cosmic_void_mask offset\");\nASTROSNAIL_STATIC_ASSERT(offsetof(AstroSnailArena, skewer_flux) == 1001472, \"skewer_flux offset\");\nASTROSNAIL_STATIC_ASSERT(offsetof(AstroSnailArena, skewer_coords) == 1003520, \"skewer_coords offset\");\nASTROSNAIL_STATIC_ASSERT(offsetof(AstroSnailArena, triad_tensor_w) == 1003776, \"triad_tensor_w offset\");\nASTROSNAIL_STATIC_ASSERT(offsetof(AstroSnailArena, cascade_w_rec) == 1005824, \"cascade_w_rec offset\");\nASTROSNAIL_STATIC_ASSERT(offsetof(AstroSnailArena, medoid_coords_yx) == 1007872, \"medoid_coords_yx offset\");\nASTROSNAIL_STATIC_ASSERT(offsetof(AstroSnailArena, medoid_features) == 1008128, \"medoid_features offset\");\nASTROSNAIL_STATIC_ASSERT(offsetof(AstroSnailArena, causal_transition) == 1008896, \"causal_transition offset\");\nASTROSNAIL_STATIC_ASSERT(offsetof(AstroSnailArena, rotor_so6_m) == 1011200, \"rotor_so6_m offset\");\nASTROSNAIL_STATIC_ASSERT(offsetof(AstroSnailArena, rotor_c_base) == 1011520, \"rotor_c_base offset\");\nASTROSNAIL_STATIC_ASSERT(offsetof(AstroSnailArena, rotor_c_rot) == 1011840, \"rotor_c_rot offset\");\nASTROSNAIL_STATIC_ASSERT(offsetof(AstroSnailArena, morse_state) == 1012160, \"morse_state offset\");\nASTROSNAIL_STATIC_ASSERT(offsetof(AstroSnailArena, telemetry) == 1012224, \"telemetry offset\");\nASTROSNAIL_STATIC_ASSERT(offsetof(AstroSnailArena, step_counter) == 1012288, \"step_counter offset\");\n\n/* ========================================================================= */\n/* Arena Lifecycle & Accessors                                              */\n/* ========================================================================= */\n\nASTROSNAIL_API size_t astrosnail_arena_size_bytes(void);\nASTROSNAIL_API int32_t astrosnail_arena_init(void *arena_ptr, size_t arena_bytes);\nASTROSNAIL_API void astrosnail_arena_reset(void *arena_ptr);\nASTROSNAIL_API AstroSnailArena *astrosnail_arena_global(void);\n\n/* ========================================================================= */\n/* Operator 1: Beltrami Exterior Curl + Discrete Morse Gate + MAD Floor     */\n/* ========================================================================= */\n\nASTROSNAIL_API int32_t beltrami_morse_transient_gate_f32(\n    const float *curr_frame,\n    const float *prev_frame,\n    const uint8_t *clock_mask,\n    int32_t height,\n    int32_t width,\n    float *out_salience,\n    uint8_t *out_spikes,\n    float *out_mad_floor\n);\n\nASTROSNAIL_API float compute_spatial_mad_floor_256_c(\n    const float *salience,\n    const uint8_t *clock_mask,\n    size_t total_pixels\n);\n\nASTROSNAIL_API int32_t morse_transient_gate_step_1d_f32(\n    AstroSnailMorseState *state,\n    float val,\n    double timestamp,\n    int32_t *out_gate_status,\n    uint32_t *out_update_applied\n);\n\n/* ========================================================================= */\n/* Operator 2: Ephemeris Clock / Nope Content Splitter                      */\n/* ========================================================================= */\n\nASTROSNAIL_API int32_t ephemeris_clock_nope_split_f32(\n    const float *flux_stream,\n    int32_t length,\n    float threshold,\n    uint8_t *out_clock_mask,\n    float *out_nope_residual\n);\n\n/* ========================================================================= */\n/* Operator 3: so(8) Crowded-Field Astrometry Triad Cascade                 */\n/* ========================================================================= */\n\nASTROSNAIL_API int32_t so8_skew_triad_step_f32(\n    const float *u,\n    const float *v,\n    const float *w,\n    int32_t dim,\n    float gamma,\n    float *out_v\n);\n\nASTROSNAIL_API int32_t so8_astrometry_triad_cascade_f32(\n    const float *u_seq,\n    int32_t n_steps,\n    const float *v0,\n    float coupling,\n    float *out_v,\n    float *out_radial_drift\n);\n\nASTROSNAIL_API int32_t attribute_causal_progenitors_f32(\n    const float *transition_matrix,\n    int32_t n_objects,\n    float threshold,\n    uint8_t *out_is_generator,\n    float *out_contingency_ratios\n);\n\n/* ========================================================================= */\n/* Operator 4: 3D Cosmic-Web Z-Slab Tomography & Void Core Relaxation       */\n/* ========================================================================= */\n\nASTROSNAIL_API int32_t cosmic_web_zslab_relax_f32(\n    const float *skewer_flux,\n    const int32_t *skewer_coords,\n    int32_t n_skewers,\n    int32_t z_chunk,\n    int32_t y_dim,\n    int32_t x_dim,\n    float *out_delta_slab,\n    float *out_phi_slab\n);\n\nASTROSNAIL_API int32_t detect_jordan_cavity_cores_f32(\n    const float *density,\n    int32_t z_dim,\n    int32_t y_dim,\n    int32_t x_dim,\n    float threshold,\n    uint8_t *out_void_mask\n);\n\nASTROSNAIL_API int32_t retract_void_step0_homotopy_f32(\n    const float *density,\n    const uint8_t *void_mask,\n    int32_t total_voxels,\n    float *out_density\n);\n\n/* ========================================================================= */\n/* Operator 5: SO(6) Kelvin-Mandel Rotor & 3D Force-Free Beltrami Jet       */\n/* ========================================================================= */\n\nASTROSNAIL_API int32_t so6_kelvin_mandel_rotor_f64(\n    const double *r_so3,\n    const double *c_base,\n    double *m_so6_out,\n    double *c_rot_out,\n    double *trace_residual_out\n);\n\nASTROSNAIL_API int32_t so6_kelvin_mandel_rotor_f32(\n    const float *r_so3,\n    const float *c_base,\n    float *m_so6_out,\n    float *c_rot_out,\n    float *trace_residual_out\n);\n\nASTROSNAIL_API int32_t solve_beltrami_jet_poincare_f32(\n    const float *boundary_flux,\n    int32_t z_dim,\n    int32_t y_dim,\n    int32_t x_dim,\n    float mu,\n    int32_t steps,\n    float *out_b_field,\n    float *out_radial_flux_escape\n);\n\nASTROSNAIL_API int32_t beltrami_jet_poincare_step_f32(\n    float x_in,\n    float y_in,\n    float z_in,\n    float b0,\n    float mu,\n    float ds,\n    float x0,\n    float y0,\n    float r0,\n    float *out_x,\n    float *out_y,\n    float *out_z\n);\n\n#ifdef __cplusplus\n}\n#endif\n\n#endif /* ASTROSNAIL_CORE_H */\n";
+      const btnExportHeader = document.getElementById("btn-export-header");
+      if (btnExportHeader) {
+        btnExportHeader.addEventListener("click", () => {
+          const dataStr = "data:text/plain;charset=utf-8," + encodeURIComponent(ASTROSNAIL_C_HEADER_SOURCE);
+          const link = document.createElement("a");
+          link.download = "astrosnail_core.h";
+          link.href = dataStr;
+          link.click();
+        });
+      }
 
       // -------------------------------------------------------------
       // GLOBAL KEYBOARD SHORTCUTS

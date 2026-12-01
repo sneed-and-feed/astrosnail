@@ -22,10 +22,19 @@ import numpy as np
 _LIB: Optional[ctypes.CDLL] = None
 
 
+def _require_native_enabled() -> bool:
+    for var in ("TRIAD_REQUIRE_NATIVE", "ASTROSNAIL_REQUIRE_NATIVE"):
+        val = os.environ.get(var, "").strip().lower()
+        if val in ("1", "true", "yes", "on"):
+            return True
+    return False
+
+
 def _find_shared_library() -> str:
-    env_override = os.environ.get("ASTROSNAIL_NATIVE_LIB")
-    if env_override and os.path.exists(env_override):
-        return env_override
+    for var in ("ASTROSNAIL_LIB", "ASTROSNAIL_NATIVE_LIB"):
+        env_override = os.environ.get(var)
+        if env_override and os.path.exists(env_override):
+            return env_override
 
     pkg_dir = os.path.dirname(os.path.abspath(__file__))
     project_root = os.path.abspath(os.path.join(pkg_dir, ".."))
@@ -697,14 +706,22 @@ class NativeAstroSnailArena:
 
     def __init__(self, use_global: bool = True):
         self.lib = load_native_library()
+        self._raw_buf = None
         if use_global:
             self._arena_ptr = self.lib.astrosnail_arena_global()
+            if not self._arena_ptr:
+                raise RuntimeError("astrosnail_arena_global returned NULL")
         else:
-            self._arena_struct = AstroSnailArena()
+            self._raw_buf = (ctypes.c_uint8 * (ASTROSNAIL_ARENA_TOTAL_BYTES + 64))()
+            base_addr = ctypes.addressof(self._raw_buf)
+            offset = (64 - (base_addr % 64)) % 64
+            self._arena_struct = AstroSnailArena.from_buffer(self._raw_buf, offset)
             self._arena_ptr = ctypes.pointer(self._arena_struct)
-            self.lib.astrosnail_arena_init(
+            rc = self.lib.astrosnail_arena_init(
                 self._arena_ptr, ctypes.c_size_t(ASTROSNAIL_ARENA_TOTAL_BYTES)
             )
+            if rc != 0:
+                raise RuntimeError(f"astrosnail_arena_init failed with code {rc}")
 
     def reset(self) -> None:
         self.lib.astrosnail_arena_reset(self._arena_ptr)

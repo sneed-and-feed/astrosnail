@@ -20,16 +20,38 @@
 extern "C" {
 #endif
 
-/* Alignment and API macros for MSVC, GCC, and Clang */
+/* Alignment, visibility, and static-assertion macros for C99/C11/C++17 */
 #if defined(_MSC_VER)
   #define ASTROSNAIL_ALIGN64 __declspec(align(64))
+  #define ASTROSNAIL_STRUCT_ALIGN64 __declspec(align(64))
   #define ASTROSNAIL_API __declspec(dllexport)
+#elif defined(__cplusplus) && __cplusplus >= 201103L
+  #define ASTROSNAIL_ALIGN64 alignas(64)
+  #define ASTROSNAIL_STRUCT_ALIGN64 alignas(64)
+  #if defined(__GNUC__) || defined(__clang__)
+    #define ASTROSNAIL_API __attribute__((visibility("default")))
+  #else
+    #define ASTROSNAIL_API
+  #endif
 #elif defined(__GNUC__) || defined(__clang__)
   #define ASTROSNAIL_ALIGN64 __attribute__((aligned(64)))
+  #define ASTROSNAIL_STRUCT_ALIGN64 __attribute__((aligned(64)))
   #define ASTROSNAIL_API __attribute__((visibility("default")))
 #else
   #define ASTROSNAIL_ALIGN64
+  #define ASTROSNAIL_STRUCT_ALIGN64
   #define ASTROSNAIL_API
+#endif
+
+#if defined(__cplusplus) && __cplusplus >= 201103L
+  #define ASTROSNAIL_STATIC_ASSERT(cond, msg) static_assert((cond), msg)
+#elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+  #define ASTROSNAIL_STATIC_ASSERT(cond, msg) _Static_assert((cond), msg)
+#else
+  #define ASTROSNAIL_STATIC_ASSERT_CAT_(a, b) a##b
+  #define ASTROSNAIL_STATIC_ASSERT_CAT(a, b) ASTROSNAIL_STATIC_ASSERT_CAT_(a, b)
+  #define ASTROSNAIL_STATIC_ASSERT(cond, msg) \
+      typedef char ASTROSNAIL_STATIC_ASSERT_CAT(astrosnail_static_assert_, __LINE__)[(cond) ? 1 : -1]
 #endif
 
 /* ========================================================================= */
@@ -104,7 +126,7 @@ typedef struct {
  * Pairwise byte-disjoint, 64-byte aligned sub-buffers.
  * Total size: exactly 1,012,352 bytes.
  */
-typedef struct ASTROSNAIL_ALIGN64 {
+typedef struct ASTROSNAIL_STRUCT_ALIGN64 {
     float spatial_input[ASTROSNAIL_MAX_PIXELS];                 /* 65,536 B (offset 0) */
     float spatial_prev[ASTROSNAIL_MAX_PIXELS];                  /* 65,536 B (offset 65,536) */
     float salience_map[ASTROSNAIL_MAX_PIXELS];                  /* 65,536 B (offset 131,072) */
@@ -139,40 +161,34 @@ typedef struct ASTROSNAIL_ALIGN64 {
     uint8_t _pad[32];                                           /* 32 B (total: 1,012,352 B) */
 } AstroSnailArena;
 
-/* Compile-time static assertions for C11 and C++11 */
-#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
-  _Static_assert(sizeof(AstroSnailMorseState) == 64, "AstroSnailMorseState must be 64 bytes");
-  _Static_assert(sizeof(AstroSnailTelemetry) == 64, "AstroSnailTelemetry must be 64 bytes");
-  _Static_assert(sizeof(AstroSnailArena) == ASTROSNAIL_ARENA_TOTAL_BYTES, "AstroSnailArena size mismatch");
-  _Static_assert(offsetof(AstroSnailArena, spatial_input) == 0, "spatial_input offset");
-  _Static_assert(offsetof(AstroSnailArena, spatial_prev) == 65536, "spatial_prev offset");
-  _Static_assert(offsetof(AstroSnailArena, salience_map) == 131072, "salience_map offset");
-  _Static_assert(offsetof(AstroSnailArena, curl_buffer) == 196608, "curl_buffer offset");
-  _Static_assert(offsetof(AstroSnailArena, ring_buffer) == 262144, "ring_buffer offset");
-  _Static_assert(offsetof(AstroSnailArena, mask_clock) == 786432, "mask_clock offset");
-  _Static_assert(offsetof(AstroSnailArena, mask_nope) == 802816, "mask_nope offset");
-  _Static_assert(offsetof(AstroSnailArena, mask_spike) == 819200, "mask_spike offset");
-  _Static_assert(offsetof(AstroSnailArena, cosmic_density) == 835584, "cosmic_density offset");
-  _Static_assert(offsetof(AstroSnailArena, cosmic_phi) == 909312, "cosmic_phi offset");
-  _Static_assert(offsetof(AstroSnailArena, cosmic_void_mask) == 983040, "cosmic_void_mask offset");
-  _Static_assert(offsetof(AstroSnailArena, skewer_flux) == 1001472, "skewer_flux offset");
-  _Static_assert(offsetof(AstroSnailArena, skewer_coords) == 1003520, "skewer_coords offset");
-  _Static_assert(offsetof(AstroSnailArena, triad_tensor_w) == 1003776, "triad_tensor_w offset");
-  _Static_assert(offsetof(AstroSnailArena, cascade_w_rec) == 1005824, "cascade_w_rec offset");
-  _Static_assert(offsetof(AstroSnailArena, medoid_coords_yx) == 1007872, "medoid_coords_yx offset");
-  _Static_assert(offsetof(AstroSnailArena, medoid_features) == 1008128, "medoid_features offset");
-  _Static_assert(offsetof(AstroSnailArena, causal_transition) == 1008896, "causal_transition offset");
-  _Static_assert(offsetof(AstroSnailArena, rotor_so6_m) == 1011200, "rotor_so6_m offset");
-  _Static_assert(offsetof(AstroSnailArena, rotor_c_base) == 1011520, "rotor_c_base offset");
-  _Static_assert(offsetof(AstroSnailArena, rotor_c_rot) == 1011840, "rotor_c_rot offset");
-  _Static_assert(offsetof(AstroSnailArena, morse_state) == 1012160, "morse_state offset");
-  _Static_assert(offsetof(AstroSnailArena, telemetry) == 1012224, "telemetry offset");
-  _Static_assert(offsetof(AstroSnailArena, step_counter) == 1012288, "step_counter offset");
-#elif defined(__cplusplus) && __cplusplus >= 201103L
-  static_assert(sizeof(AstroSnailMorseState) == 64, "AstroSnailMorseState must be 64 bytes");
-  static_assert(sizeof(AstroSnailTelemetry) == 64, "AstroSnailTelemetry must be 64 bytes");
-  static_assert(sizeof(AstroSnailArena) == ASTROSNAIL_ARENA_TOTAL_BYTES, "AstroSnailArena size mismatch");
-#endif
+/* Compile-time static assertions for C99, C11, and C++11+ */
+ASTROSNAIL_STATIC_ASSERT(sizeof(AstroSnailMorseState) == 64, "AstroSnailMorseState must be 64 bytes");
+ASTROSNAIL_STATIC_ASSERT(sizeof(AstroSnailTelemetry) == 64, "AstroSnailTelemetry must be 64 bytes");
+ASTROSNAIL_STATIC_ASSERT(sizeof(AstroSnailArena) == ASTROSNAIL_ARENA_TOTAL_BYTES, "AstroSnailArena size mismatch");
+ASTROSNAIL_STATIC_ASSERT(offsetof(AstroSnailArena, spatial_input) == 0, "spatial_input offset");
+ASTROSNAIL_STATIC_ASSERT(offsetof(AstroSnailArena, spatial_prev) == 65536, "spatial_prev offset");
+ASTROSNAIL_STATIC_ASSERT(offsetof(AstroSnailArena, salience_map) == 131072, "salience_map offset");
+ASTROSNAIL_STATIC_ASSERT(offsetof(AstroSnailArena, curl_buffer) == 196608, "curl_buffer offset");
+ASTROSNAIL_STATIC_ASSERT(offsetof(AstroSnailArena, ring_buffer) == 262144, "ring_buffer offset");
+ASTROSNAIL_STATIC_ASSERT(offsetof(AstroSnailArena, mask_clock) == 786432, "mask_clock offset");
+ASTROSNAIL_STATIC_ASSERT(offsetof(AstroSnailArena, mask_nope) == 802816, "mask_nope offset");
+ASTROSNAIL_STATIC_ASSERT(offsetof(AstroSnailArena, mask_spike) == 819200, "mask_spike offset");
+ASTROSNAIL_STATIC_ASSERT(offsetof(AstroSnailArena, cosmic_density) == 835584, "cosmic_density offset");
+ASTROSNAIL_STATIC_ASSERT(offsetof(AstroSnailArena, cosmic_phi) == 909312, "cosmic_phi offset");
+ASTROSNAIL_STATIC_ASSERT(offsetof(AstroSnailArena, cosmic_void_mask) == 983040, "cosmic_void_mask offset");
+ASTROSNAIL_STATIC_ASSERT(offsetof(AstroSnailArena, skewer_flux) == 1001472, "skewer_flux offset");
+ASTROSNAIL_STATIC_ASSERT(offsetof(AstroSnailArena, skewer_coords) == 1003520, "skewer_coords offset");
+ASTROSNAIL_STATIC_ASSERT(offsetof(AstroSnailArena, triad_tensor_w) == 1003776, "triad_tensor_w offset");
+ASTROSNAIL_STATIC_ASSERT(offsetof(AstroSnailArena, cascade_w_rec) == 1005824, "cascade_w_rec offset");
+ASTROSNAIL_STATIC_ASSERT(offsetof(AstroSnailArena, medoid_coords_yx) == 1007872, "medoid_coords_yx offset");
+ASTROSNAIL_STATIC_ASSERT(offsetof(AstroSnailArena, medoid_features) == 1008128, "medoid_features offset");
+ASTROSNAIL_STATIC_ASSERT(offsetof(AstroSnailArena, causal_transition) == 1008896, "causal_transition offset");
+ASTROSNAIL_STATIC_ASSERT(offsetof(AstroSnailArena, rotor_so6_m) == 1011200, "rotor_so6_m offset");
+ASTROSNAIL_STATIC_ASSERT(offsetof(AstroSnailArena, rotor_c_base) == 1011520, "rotor_c_base offset");
+ASTROSNAIL_STATIC_ASSERT(offsetof(AstroSnailArena, rotor_c_rot) == 1011840, "rotor_c_rot offset");
+ASTROSNAIL_STATIC_ASSERT(offsetof(AstroSnailArena, morse_state) == 1012160, "morse_state offset");
+ASTROSNAIL_STATIC_ASSERT(offsetof(AstroSnailArena, telemetry) == 1012224, "telemetry offset");
+ASTROSNAIL_STATIC_ASSERT(offsetof(AstroSnailArena, step_counter) == 1012288, "step_counter offset");
 
 /* ========================================================================= */
 /* Arena Lifecycle & Accessors                                              */

@@ -1,6 +1,6 @@
 # AstroSnail Architectural Specification & Mathematical Foundations
 
-Technical Architecture Whitepaper for `sneed-and-feed/astrosnail` (v0.2.0).
+Technical Architecture Whitepaper for `sneed-and-feed/astrosnail` (v0.2.1).
 
 ---
 
@@ -62,7 +62,7 @@ v_t \to \mathrm{RingBuffer}[t \pmod 8] \to \mathrm{Kernel}(\mathrm{Arena}) \to \
 The fast transient triage pipeline decomposes multi-band photometric light curves and radio dynamic spectra into 16 tokens ($K=8+8$) representing coarse and fine frequency components $(u_{\mathrm{coarse}}, u_{\mathrm{fine}})$. The exterior curl salience is defined by:
 
 ```math
-\mathcal S_{\mathrm{curl}} = \sqrt{1 - \langle \hat{u}_{\mathrm{coarse}}, \hat{u}_{\mathrm{fine}} \rangle^2}
+\mathcal S_{\mathrm{curl}} = \sqrt{1 - \langle \hat u_{\mathrm{coarse}}, \hat u_{\mathrm{fine}} \rangle^2}
 ```
 
 The 3-point discrete Morse impulse evaluates local temporal curvature:
@@ -120,7 +120,7 @@ S_{\mathrm{nope}} = S \cdot (1 - M_{\mathrm{clock}})
 The blind outlier detection threshold is computed via a 256-sample deterministic strided MAD floor:
 
 ```math
-\mathrm{Floor}_{\mathrm{MAD}} = \mathrm{median}(S_{\mathrm{nope}}) + 5.5 \cdot 1.4826 \cdot \mathrm{MAD}(S_{\mathrm{nope}})
+F_{\mathrm{MAD}} = \mathrm{median}(S_{\mathrm{nope}}) + 5.5 \cdot 1.4826 \cdot \mathrm{MAD}(S_{\mathrm{nope}})
 ```
 
 ---
@@ -412,12 +412,12 @@ Mode B blind zero-leakage evaluation results (SNR = 20 dB, 300 Monte Carlo trial
 
 ## 7. Portable Studio Workstation Architecture
 
-The standalone HTML5/WebGL2 workstation (`studio/astrosnail_portable_studio.html`) features:
+The standalone HTML5 3D Canvas workstation (`studio/astrosnail_portable_studio.html`) features:
 
 - 100% self-contained single-file HTML document (offline `file://` operation).
 - Quad A: 2D Canvas light curve and dynamic spectrum visualizer.
 - Quad B: Focal plane tracking viewport with 0-swap trajectory paths.
-- Quad C: Three.js WebGL2 volumetric chair-cut cube viewer.
+- Quad C: Software-projected HTML5 3D Canvas volumetric chair-cut cube viewer.
 - Quad D: Telemetry HUD and client-side FITS/LC/CAT drag-and-drop parser.
 
 ---

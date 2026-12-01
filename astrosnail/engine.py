@@ -417,8 +417,14 @@ class AstroSnailEngine:
                 from astrosnail import _native
                 if hasattr(_native, "is_available") and _native.is_available():
                     return "rust"
-            except ImportError:
-                pass
+                if hasattr(_native, "_require_native_enabled") and _native._require_native_enabled():
+                    raise RuntimeError(
+                        "TRIAD_REQUIRE_NATIVE/ASTROSNAIL_REQUIRE_NATIVE is set, "
+                        "but the native Rust library could not be loaded."
+                    )
+            except ImportError as e:
+                if os.environ.get("TRIAD_REQUIRE_NATIVE", "").strip().lower() in ("1", "true", "yes", "on"):
+                    raise RuntimeError("TRIAD_REQUIRE_NATIVE is set, but astrosnail._native cannot be imported.") from e
             return "numpy"
         elif backend == "rust":
             try:

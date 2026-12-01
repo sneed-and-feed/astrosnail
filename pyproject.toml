@@ -1,20 +1,20 @@
 [build-system]
-requires = ["setuptools>=61.0", "wheel"]
+requires = ["setuptools>=77.0.3", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "astrosnail"
-version = "0.2.0"
+version = "0.2.1"
 description = "Time-domain sky-survey outlier engine, sub-pixel moving-body astrometry tracker, and 3D cosmic-web tomography workstation"
 readme = "README.md"
 authors = [
-    { name = "AstroSnail Core Team" }
+    { name = "Noah Cohen" }
 ]
-license = { text = "CC0-1.0" }
+license = "CC0-1.0"
+license-files = ["LICENSE"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Science/Research",
-    "License :: CC0 1.0 Universal (CC0 1.0) Public Domain Dedication",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
@@ -24,12 +24,18 @@ classifiers = [
     "Programming Language :: Rust",
     "Topic :: Scientific/Engineering :: Astronomy",
     "Topic :: Scientific/Engineering :: Mathematics",
+    "Typing :: Typed",
 ]
 requires-python = ">=3.9"
 dependencies = [
     "numpy>=1.22.0",
     "scipy>=1.9.0",
 ]
+
+[project.urls]
+Homepage = "https://github.com/sneed-and-feed/astrosnail"
+Repository = "https://github.com/sneed-and-feed/astrosnail"
+Issues = "https://github.com/sneed-and-feed/astrosnail/issues"
 
 [project.optional-dependencies]
 dev = [
@@ -56,7 +62,7 @@ astrosnail-studio = "astrosnail.studio:main"
 include-package-data = true
 
 [tool.setuptools.package-data]
-astrosnail = ["*.dll", "*.so", "*.dylib"]
+astrosnail = ["py.typed", "*.dll", "*.so", "*.dylib"]
 
 [tool.setuptools.packages.find]
 where = ["."]

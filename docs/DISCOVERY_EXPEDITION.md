@@ -1,6 +1,6 @@
 # AstroSnail Discovery Expedition Dossier: Multi-Survey Astronomical Outliers & Candidates
 
-Technical Dossier & Candidate Discovery Atlas for `sneed-and-feed/astrosnail` (v0.2.0).
+Technical Dossier & Candidate Discovery Atlas for `sneed-and-feed/astrosnail` (v0.2.1).
 Milestone M7.4 Authoritative Report.
 
 ---
@@ -22,7 +22,7 @@ Milestone M7.4 Authoritative Report.
   - [5.1 Multi-Survey Execution Yields & Discovery Tiers](#51-multi-survey-execution-yields--discovery-tiers)
   - [5.2 False-Positive Triage & Explicit Rejection Taxonomies](#52-false-positive-triage--explicit-rejection-taxonomies)
 - [6. Portable Studio Integration & Verification Guide](#6-portable-studio-integration--verification-guide)
-  - [6.1 Standalone HTML5/WebGL2 Workstation Integration](#61-standalone-html5webgl2-workstation-integration)
+  - [6.1 Standalone HTML5 3D Canvas Workstation Integration](#61-standalone-html5-3d-canvas-workstation-integration)
   - [6.2 Synchronized 4-Quad Viewport Operation](#62-synchronized-4-quad-viewport-operation)
   - [6.3 Verification Commands & Test Reproduction](#63-verification-commands--test-reproduction)
 
@@ -185,7 +185,7 @@ I_{\mathrm{Morse}}(v, t) = \Delta_- v(t) \cdot \Delta_+ v(t) = (v(t) - v(t-1)) \
    - Confirmed multi-cadence transients are analyzed via the 16-token coarse/fine Beltrami exterior curl shell:
 
 ```math
-\mathcal S_{\mathrm{curl}} = \sqrt{1 - \langle \hat{u}_{\mathrm{coarse}}, \hat{u}_{\mathrm{fine}} \rangle^2}
+\mathcal S_{\mathrm{curl}} = \sqrt{1 - \langle \hat u_{\mathrm{coarse}}, \hat u_{\mathrm{fine}} \rangle^2}
 ```
 
    - Fast-rise exponential-decay (FRED) micro-flares exhibit steep positive Morse impulses followed by exponential cooling tails ($\tau_{\mathrm{decay}} / \tau_{\mathrm{rise}} > 3.0$).
@@ -333,6 +333,7 @@ Rejected False Positives: [####                ] 1,062 targets  (22.3% of anomal
 #### Tier 1 Gold Discovery
 
 Criteria: composite score $\mathcal S_{\mathrm{vet}} \ge 0.85$.
+
 Pristine astrophysical signal with sub-pixel centroid shift $\Delta R < 1.5\text{ mpix}$, background correlation $\lvert r \rvert < 0.20$, odd-even parity $\Delta d_\sigma < 2.0\sigma$, U-shaped transit profile or confirmed moving body conjunction.
 
 #### Tier 2 Silver Candidate
@@ -369,7 +370,7 @@ Additionally, during initial scanning in Track B, the 1-sample causal deferral g
 
 ## 6. Portable Studio Integration & Verification Guide
 
-### 6.1 Standalone HTML5/WebGL2 Workstation Integration
+### 6.1 Standalone HTML5 3D Canvas Workstation Integration
 
 The top 15 curated discoveries are exported into standard, studio-loadable scientific formats in `data/catalogs/discoveries/`:
 - **Light Curve Windows (`.lc`)**: Multi-column text files containing time offsets, normalized flux, flux uncertainties, background flux, and sub-pixel centroids (`MOM_CENTR1/2`).
@@ -390,7 +391,7 @@ When loading an anomaly file from `data/catalogs/discoveries/`, the portable stu
 |  - Clutter-stripped residual dips (H_nope)        |  - Moving body JPL Horizons astrometric tracklet  |
 +---------------------------------------------------+---------------------------------------------------+
 |  QUAD C: 3D Orbital Geometry & Beltrami Flow      |  QUAD D: Telemetry HUD & Vetting Receipts         |
-|  - 3D Three.js interactive orbital sphere         |  - Composite vetting score S_vet and discovery tier|
+|  - Software-projected HTML5 3D Canvas sphere      |  - Composite vetting score S_vet and discovery tier|
 |  - Star-planet transit chord & impact parameter b |  - Odd-even parity Δd_σ and background correlation |
 |  - Lie algebra 𝔰𝔬(8) cascade trajectory           |  - Physical attribution: Rp/R★, Rp(R⊕), a (AU)    |
 +---------------------------------------------------+---------------------------------------------------+
@@ -398,7 +399,7 @@ When loading an anomaly file from `data/catalogs/discoveries/`, the portable stu
 
 1. **Quad A (Light Curve Viewport)**: Renders normalized time series, highlighted transit ingress/egress, phase-folded binary profiles, and residual dip fits.
 2. **Quad B (Astrometry Viewport)**: Plots sub-pixel focal plane pixel coordinates, comparing in-transit centroids against the out-of-transit baseline to verify that $\Delta R < 3.0\text{ milli-pixels}$.
-3. **Quad C (3D Geometry Viewport)**: Provides WebGL2 3D visualization of the planetary transit chord, semi-major axis, and orbital inclination, or the $\mathfrak{so}(8)$ unrolled cascade path on $\mathbb S^7$.
+3. **Quad C (3D Geometry Viewport)**: Provides software-projected HTML5 3D Canvas visualization of the planetary transit chord, semi-major axis, and orbital inclination, or the $\mathfrak{so}(8)$ unrolled cascade path on $\mathbb S^7$.
 4. **Quad D (Telemetry HUD)**: Displays live telemetry cards containing target identity, coordinates, signal-to-noise ratio, vetting receipts, and physical parameter attributions.
 
 ### 6.3 Verification Commands & Test Reproduction

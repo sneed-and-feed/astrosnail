@@ -1,13 +1,13 @@
 # AstroSnail: Time-Domain Astrophysics Outlier Engine & 3D Cosmic-Web Workstation
 
-[![Version](https://img.shields.io/badge/version-0.2.0-blue.svg)](pyproject.toml)
+[![Version](https://img.shields.io/badge/version-0.2.1-blue.svg)](pyproject.toml)
 [![Lean 4 Verified](https://img.shields.io/badge/Lean_4-0_sorry-success.svg)](formalization/OcclusionTriad.lean)
 [![Rust Kernel](https://img.shields.io/badge/Rust_no__std-Quad--SIMD-orange.svg)](rust/astrosnail_rs/)
 [![SRAM Budget](https://img.shields.io/badge/SRAM_Budget-<1.50_MB-brightgreen.svg)](include/astrosnail_core.h)
 [![GFM Math](https://img.shields.io/badge/GFM_Math-100%25_Compliant-blueviolet.svg)](scripts/audit_gfm_math.py)
 [![License](https://img.shields.io/badge/license-CC0--1.0-lightgrey.svg)](LICENSE)
 
-AstroSnail (`v0.2.0`) is a high-throughput time-domain sky-survey outlier engine, sub-pixel moving-body astrometry tracker, and 3D cosmic-web tomography workstation synced to [`triad-core`](https://github.com/sneed-and-feed/triad-core) and mathematically verified in Lean 4 ([`formalization/OcclusionTriad.lean`](formalization/OcclusionTriad.lean), `0 sorry`).
+AstroSnail (`v0.2.1`) is a high-throughput time-domain sky-survey outlier engine, sub-pixel moving-body astrometry tracker, and 3D cosmic-web tomography workstation synced to [`triad-core`](https://github.com/sneed-and-feed/triad-core) and mathematically verified in Lean 4 ([`formalization/OcclusionTriad.lean`](formalization/OcclusionTriad.lean), `0 sorry`).
 
 ---
 
@@ -97,7 +97,7 @@ Evaluated on 5 canonical astrophysics benchmark scenarios across 300 Monte Carlo
 
 ## 5. Portable Studio Workstation
 
-The standalone HTML5/WebGL2 observatory workstation (`studio/astrosnail_portable_studio.html`) runs completely offline via `file://` with zero external dependencies:
+The standalone HTML5 3D Canvas observatory workstation (`studio/astrosnail_portable_studio.html`) runs completely offline via `file://` with zero external dependencies:
 
 - **Quad A**: Time-domain light curve & dynamic spectrum triage (Beltrami shell, Morse impulse, quarantined harmonics).
 - **Quad B**: Crowded-field sub-pixel astrometry & crossing tracker ($128 \times 128$ focal plane, AstroSnail vs Kalman IoU).
@@ -134,7 +134,7 @@ cargo build --release
 - `astrosnail-run`: Process streaming FITS cubes, light curves, or catalogs.
 - `astrosnail-benchmark`: Execute Mode A or Mode B evaluation benchmarks.
 - `astrosnail-verify`: Validate runtime mathematical bounds against Theorems 2.1–2.9.
-- `astrosnail-studio`: Generate or serve the standalone WebGL2 portable workstation.
+- `astrosnail-studio`: Generate or serve the standalone HTML5 3D Canvas portable workstation.
 
 ```bash
 python scripts/evaluate_astrosnail.py --mode A
@@ -194,7 +194,7 @@ astrosnail/
   author       = {Cohen, Noah},
   title        = {AstroSnail: Time-Domain Astrophysics Outlier Engine and 3D Cosmic-Web Workstation},
   year         = {2026},
-  version      = {0.2.0},
+  version      = {0.2.1},
   url          = {https://github.com/sneed-and-feed/astrosnail}
 }
 ```

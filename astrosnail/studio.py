@@ -1,15 +1,15 @@
 """
 astrosnail.studio
 =================
-Zero-install, single-file HTML5/WebGL2 observatory workstation bundler and CLI
-for sneed-and-feed/astrosnail (v0.1.0).
+Zero-install, single-file HTML5 3D Canvas observatory workstation bundler and CLI
+for sneed-and-feed/astrosnail (v0.2.1).
 
 Exports studio/astrosnail_portable_studio.html:
 - 100% offline self-contained workstation operating via file://.
-- Embedded WebGL2 / Canvas graphics engine with 4 synchronized observatory viewports:
+- Embedded HTML5 2D/3D Canvas graphics engine with 4 synchronized observatory viewports:
     * Quad A: Time-Domain Light Curve & Dynamic Spectrum Triage.
     * Quad B: Crowded-Field Sub-Pixel Astrometry & Crossing Tracker.
-    * Quad C: 3D Cosmic Web Chair-Cut Cube & Beltrami Jet Volume Viewer.
+    * Quad C: 3D Cosmic Web Chair-Cut Cube & Beltrami Jet Volume Viewer (software-projected HTML5 3D Canvas).
     * Quad D: Causal Attribution Graph & Telemetry HUD.
 - Pre-loaded with authentic demonstration datasets for all 5 canonical scenarios.
 - Client-side drag-and-drop parser for local .fits, .lc, and .cat files.
@@ -527,17 +527,20 @@ def generate_studio_html(
     theorems_data: Dict[str, Any],
     benchmark_data: Dict[str, Any],
 ) -> str:
-    """Generates the single-file, 100% offline HTML5/WebGL2 workstation document."""
+    """Generates the single-file, 100% offline HTML5 3D Canvas workstation document."""
     json_scenarios = json.dumps(scenarios_data, separators=(",", ":"))
     json_theorems = json.dumps(theorems_data, separators=(",", ":"))
     json_benchmark = json.dumps(benchmark_data, separators=(",", ":"))
+    header_path = Path(__file__).resolve().parent.parent / "include" / "astrosnail_core.h"
+    header_text = header_path.read_text(encoding="utf-8") if header_path.exists() else "/* astrosnail_core.h not found */\n"
+    json_c_header = json.dumps(header_text)
 
     html_template = f"""<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>ASTROSNAIL // Portable Observatory Studio & 3D WebGL2 Workstation (v0.1.0)</title>
+  <title>ASTROSNAIL // Portable Observatory Studio & 3D HTML5 Canvas Workstation (v0.2.1)</title>
   <style>
     /* -------------------------------------------------------------
        OBSERVATORY VOID DESIGN SYSTEM (MIL-STD-3009 Class B Dark Mode)
@@ -1089,6 +1092,35 @@ def generate_studio_html(
       font-size: 10px;
       color: var(--text-muted);
     }}
+
+    canvas {{
+      touch-action: none;
+    }}
+
+    @media (max-width: 1120px) {{
+      .annunciator-strip {{
+        flex-wrap: wrap;
+        height: auto;
+        padding: 6px 10px;
+        gap: 6px;
+      }}
+      .brand-group .pill {{
+        font-size: 9px;
+        padding: 2px 6px;
+      }}
+    }}
+
+    @media (max-width: 780px) {{
+      html, body {{
+        overflow-y: auto;
+      }}
+      .observatory-grid {{
+        grid-template-columns: 1fr !important;
+        grid-template-rows: repeat(4, minmax(320px, 1fr)) !important;
+        height: auto !important;
+        min-height: calc(100vh - 96px);
+      }}
+    }}
   </style>
 </head>
 <body>
@@ -1096,7 +1128,7 @@ def generate_studio_html(
   <!-- Header Annunciator Strip -->
   <header class="annunciator-strip">
     <div class="brand-group">
-      <div class="brand-logo">ASTROSNAIL <span class="version-tag">v0.1.0</span></div>
+      <div class="brand-logo">ASTROSNAIL <span class="version-tag">v0.2.1</span></div>
       <div class="pill ok" id="pill-theorems">LEAN 4: 9/9 PASS</div>
       <div class="pill blue" id="pill-sram">SRAM: &lt; 1.50 MB</div>
       <div class="pill cyan" id="pill-drift">RADIAL DRIFT: 0.000e+00</div>
@@ -1149,6 +1181,7 @@ def generate_studio_html(
       <button class="btn layout-btn" data-layout="solo-d" title="Solo Quad D (Key: 4)">D</button>
       <button id="btn-export-png" class="btn" title="Export Snapshot PNG">PNG</button>
       <button id="btn-export-json" class="btn" title="Export Scenario JSON">JSON</button>
+      <button id="btn-export-header" class="btn" title="Export ANSI C99/C11/C++17 Header (astrosnail_core.h)">.H</button>
       <button id="btn-shortcuts" class="btn" title="Keyboard Shortcuts & Controls (?)">?</button>
     </div>
   </header>
@@ -1464,7 +1497,7 @@ def generate_studio_html(
         [canvasA, canvasB, canvasC, canvasD].forEach(c => {{
           if (!c || !c.parentElement) return;
           const rect = c.parentElement.getBoundingClientRect();
-          const dpr = window.devicePixelRatio || 1;
+          const dpr = Math.min(2.0, window.devicePixelRatio || 1);
           const rawW = rect.width > 10 ? rect.width : (c.parentElement.clientWidth || 600);
           const rawH = rect.height > 10 ? rect.height : (c.parentElement.clientHeight || 320);
           const w = Math.max(64, Math.floor(rawW * dpr));
@@ -2806,7 +2839,7 @@ def generate_studio_html(
         const dx = e.clientX - STATE.mouse.lastX;
         const dy = e.clientY - STATE.mouse.lastY;
         if (STATE.mouse.isPanning) {{
-          const dpr = window.devicePixelRatio || 1;
+          const dpr = Math.min(2.0, window.devicePixelRatio || 1);
           STATE.camera.panX += dx * dpr;
           STATE.camera.panY += dy * dpr;
         }} else {{
@@ -2819,6 +2852,45 @@ def generate_studio_html(
         STATE.mouse.lastY = e.clientY;
         renderQuadC();
       }});
+      // Touch / Pen Pointer Events for Quad C (1-finger orbit, 2-finger pinch zoom)
+      const activeTouchPointersC = new Map();
+      let lastPinchDistC = 0;
+      canvasC.addEventListener("pointerdown", e => {{
+        if (e.pointerType === "mouse") return;
+        activeTouchPointersC.set(e.pointerId, {{ x: e.clientX, y: e.clientY }});
+        if (canvasC.setPointerCapture) {{ try {{ canvasC.setPointerCapture(e.pointerId); }} catch (_) {{}} }}
+        if (activeTouchPointersC.size === 2) {{
+          const pts = Array.from(activeTouchPointersC.values());
+          lastPinchDistC = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        }}
+      }});
+      canvasC.addEventListener("pointermove", e => {{
+        if (e.pointerType === "mouse" || !activeTouchPointersC.has(e.pointerId)) return;
+        const prev = activeTouchPointersC.get(e.pointerId);
+        activeTouchPointersC.set(e.pointerId, {{ x: e.clientX, y: e.clientY }});
+        if (activeTouchPointersC.size === 1) {{
+          const invX = STATE.camera.invertX ? -1.0 : 1.0;
+          const invY = STATE.camera.invertY ? -1.0 : 1.0;
+          STATE.camera.yaw -= (e.clientX - prev.x) * 0.01 * invX;
+          STATE.camera.pitch = Math.max(-1.45, Math.min(1.45, STATE.camera.pitch + (e.clientY - prev.y) * 0.01 * invY));
+          renderQuadC();
+        }} else if (activeTouchPointersC.size === 2) {{
+          const pts = Array.from(activeTouchPointersC.values());
+          const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+          if (lastPinchDistC > 0) {{
+            STATE.camera.dist = Math.max(25.0, Math.min(200.0, STATE.camera.dist + (dist - lastPinchDistC) * 0.25));
+            renderQuadC();
+          }}
+          lastPinchDistC = dist;
+        }}
+      }});
+      const endTouchPointerC = e => {{
+        if (e.pointerType === "mouse") return;
+        activeTouchPointersC.delete(e.pointerId);
+        if (activeTouchPointersC.size < 2) lastPinchDistC = 0;
+      }};
+      canvasC.addEventListener("pointerup", endTouchPointerC);
+      canvasC.addEventListener("pointercancel", endTouchPointerC);
       canvasC.addEventListener("wheel", e => {{
         e.preventDefault();
         STATE.camera.dist = Math.max(25.0, Math.min(200.0, STATE.camera.dist + (e.deltaY > 0 ? -4.5 : 4.5)));
@@ -3345,7 +3417,7 @@ def generate_studio_html(
             cctx.fillRect(0, 0, comp.width, comp.height);
             cctx.fillStyle = "#00f0ff";
             cctx.font = "bold 13px monospace";
-            cctx.fillText(`ASTROSNAIL v0.1.0 // SCENARIO: ${{STATE.activeScenarioId}} // FRAME: ${{STATE.currentFrame}} // BOOST: ${{STATE.boost.toFixed(1)}}x`, 12, 22);
+            cctx.fillText(`ASTROSNAIL v0.2.1 // SCENARIO: ${{STATE.activeScenarioId}} // FRAME: ${{STATE.currentFrame}} // BOOST: ${{STATE.boost.toFixed(1)}}x`, 12, 22);
             cctx.drawImage(canvasA, 4, 34, qw, qh);
             cctx.drawImage(canvasB, qw + 8, 34, qw, qh);
             cctx.drawImage(canvasC, 4, qh + 38, qw, qh);
@@ -3365,6 +3437,18 @@ def generate_studio_html(
         link.href = dataStr;
         link.click();
       }});
+
+      const ASTROSNAIL_C_HEADER_SOURCE = {json_c_header};
+      const btnExportHeader = document.getElementById("btn-export-header");
+      if (btnExportHeader) {{
+        btnExportHeader.addEventListener("click", () => {{
+          const dataStr = "data:text/plain;charset=utf-8," + encodeURIComponent(ASTROSNAIL_C_HEADER_SOURCE);
+          const link = document.createElement("a");
+          link.download = "astrosnail_core.h";
+          link.href = dataStr;
+          link.click();
+        }});
+      }}
 
       // -------------------------------------------------------------
       // GLOBAL KEYBOARD SHORTCUTS
@@ -3503,7 +3587,7 @@ def export_portable_studio(
     include_scenarios: bool = True,
     downsample: int = 5,
 ) -> Path:
-    """Exports the standalone offline HTML5/WebGL2 workstation document."""
+    """Exports the standalone offline HTML5 3D Canvas workstation document."""
     out_file = Path(output_path).resolve()
     out_file.parent.mkdir(parents=True, exist_ok=True)
 

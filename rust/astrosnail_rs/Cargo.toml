@@ -1,10 +1,15 @@
 [package]
 name = "astrosnail_rs"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
-authors = ["AstroSnail Core Team"]
+rust-version = "1.87"
+authors = ["Noah Cohen"]
 description = "#![no_std] Rust SIMD and C-ABI library for AstroSnail astrometry and cosmology engine"
 license = "CC0-1.0"
+repository = "https://github.com/sneed-and-feed/astrosnail"
+readme = "../../README.md"
+keywords = ["astronomy", "simd", "no-std", "astrometry", "cosmology"]
+categories = ["no-std", "science", "algorithms"]
 
 [lib]
 crate-type = ["cdylib", "rlib", "staticlib"]
@@ -13,6 +18,7 @@ doctest = false
 [features]
 default = ["std"]
 std = []
+external-panic-handler = []
 
 [profile.dev]
 panic = "abort"

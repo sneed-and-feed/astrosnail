@@ -3,7 +3,7 @@ astrosnail: Time-domain sky-survey outlier engine, sub-pixel moving-body astrome
 and 3D cosmic-web tomography workstation synced to triad-core and formalization/OcclusionTriad.lean.
 """
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"
 
 # Transients exports
 from astrosnail.transients import (

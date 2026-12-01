@@ -111,9 +111,7 @@
       "manifestFile": "lake-manifest.json"
     }
   ],
-  "name": "Formalization",
+  "name": "«astrosnail-formalization»",
   "lakeDir": ".lake",
   "fixedToolchain": false
 }
-
-

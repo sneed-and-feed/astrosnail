@@ -17,23 +17,50 @@
 #![allow(unused_unsafe)]
 #![allow(clippy::needless_range_loop)]
 
-#[cfg(all(not(feature = "std"), not(test)))]
+#[cfg(all(not(feature = "std"), not(test), not(feature = "external-panic-handler")))]
 #[panic_handler]
 fn panic(_info: &core::panic::PanicInfo) -> ! {
-    loop {}
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    unsafe {
+        core::arch::asm!("ud2", options(noreturn, nomem, nostack));
+    }
+    #[cfg(target_arch = "aarch64")]
+    unsafe {
+        core::arch::asm!("brk #1", options(noreturn, nomem, nostack));
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        core::arch::wasm32::unreachable();
+    }
+    #[cfg(not(any(
+        target_arch = "x86",
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        target_arch = "wasm32"
+    )))]
+    loop {
+        core::hint::spin_loop();
+    }
 }
 
-#[cfg(all(not(feature = "std"), not(test), not(windows), not(target_arch = "wasm32")))]
-#[no_mangle]
+#[cfg(all(
+    not(feature = "std"),
+    not(test),
+    not(feature = "external-panic-handler"),
+    not(windows),
+    not(target_arch = "wasm32")
+))]
+#[export_name = "rust_eh_personality"]
 pub extern "C" fn rust_eh_personality() {}
 
-#[cfg(all(not(feature = "std"), not(test), target_os = "macos"))]
+#[cfg(all(not(feature = "std"), not(test), target_vendor = "apple"))]
 #[link(name = "System")]
 extern "C" {}
 
 #[cfg(any(feature = "std", test))]
 extern crate std;
 
+use core::cell::UnsafeCell;
 use core::ffi::c_void;
 
 // ============================================================================
@@ -242,8 +269,14 @@ impl AstroSnailArena {
     }
 }
 
-// Global static arena for zero-allocation runtime
-static mut GLOBAL_ARENA: AstroSnailArena = AstroSnailArena::new();
+// Global static arena for zero-allocation runtime (UnsafeCell wrapper avoids static_mut_refs UB)
+#[repr(transparent)]
+struct GlobalArenaCell(UnsafeCell<AstroSnailArena>);
+
+// SAFETY: Single-owner C-ABI static arena; caller is responsible for synchronizing cross-thread access.
+unsafe impl Sync for GlobalArenaCell {}
+
+static GLOBAL_ARENA: GlobalArenaCell = GlobalArenaCell(UnsafeCell::new(AstroSnailArena::new()));
 
 // ============================================================================
 // Math Primitives & Pass-2 Float32 ULP Polish
@@ -308,6 +341,9 @@ pub fn fast_sqrt_f64(x: f64) -> f64 {
 
 #[inline(always)]
 pub fn fast_exp_f64(x: f64) -> f64 {
+    if x.is_nan() {
+        return x;
+    }
     if x > 709.0 {
         return f64::INFINITY;
     }
@@ -318,7 +354,7 @@ pub fn fast_exp_f64(x: f64) -> f64 {
     let inv_ln2 = core::f64::consts::LOG2_E;
     let ln2_hi = 0.6931471803691238;
     let ln2_lo = 1.9082149292705877e-10;
-    let k = (x * inv_ln2 + if x >= 0.0 { 0.5 } else { -0.5 }) as i32;
+    let k = ((x * inv_ln2 + if x >= 0.0 { 0.5 } else { -0.5 }) as i32).clamp(-1022, 1023);
     let k_f = k as f64;
     let r = (x - k_f * ln2_hi) - k_f * ln2_lo;
     // Pade / Taylor approximation on [-ln(2)/2, ln(2)/2]
@@ -362,16 +398,23 @@ pub fn bessel_j1_f64(x: f64) -> f64 {
 }
 
 pub fn trig_cos_f64(x: f64) -> f64 {
+    if !x.is_finite() {
+        return f64::NAN;
+    }
     // Quadrant reduction without libm fmod
     let two_pi = core::f64::consts::TAU;
     let pi_2 = core::f64::consts::FRAC_PI_2;
     let k = (x / two_pi) as i64;
     let mut z = x - (k as f64) * two_pi;
-    if z < 0.0 { z += two_pi; }
-    if z >= two_pi { z -= two_pi; }
-    let quad = (z / pi_2) as i32;
-    let rem = z - (quad as f64) * pi_2;
-    match quad % 4 {
+    if z < 0.0 {
+        z += two_pi;
+    }
+    if z >= two_pi {
+        z -= two_pi;
+    }
+    let quad = ((z / pi_2) as i32).clamp(0, 3);
+    let rem = (z - (quad as f64) * pi_2).clamp(0.0, pi_2);
+    match quad {
         0 => taylor_cos(rem),
         1 => -taylor_sin(rem),
         2 => -taylor_cos(rem),
@@ -548,7 +591,7 @@ pub unsafe extern "C" fn astrosnail_arena_reset(arena_ptr: *mut c_void) {
 /// Caller must ensure safe, synchronized access across threads when dereferencing.
 #[no_mangle]
 pub unsafe extern "C" fn astrosnail_arena_global() -> *mut AstroSnailArena {
-    core::ptr::addr_of_mut!(GLOBAL_ARENA)
+    GLOBAL_ARENA.0.get()
 }
 
 // ============================================================================
@@ -641,7 +684,10 @@ pub unsafe extern "C" fn beltrami_morse_transient_gate_f32(
     }
     let h = height as usize;
     let w = width as usize;
-    let total = h * w;
+    let total = match h.checked_mul(w) {
+        Some(v) => v,
+        None => return -1,
+    };
 
     // Zero boundary rows and columns
     for x in 0..w {
@@ -664,7 +710,7 @@ pub unsafe extern "C" fn beltrami_morse_transient_gate_f32(
         #[cfg(target_arch = "x86_64")]
         {
             #[cfg(target_feature = "avx2")]
-            while x + 8 <= w - 1 {
+            while x + 8 < w {
                 use core::arch::x86_64::*;
                 let r_m1_m1 = _mm256_loadu_ps(row_m1.add(x - 1));
                 let r_m1_0  = _mm256_loadu_ps(row_m1.add(x));
@@ -1286,7 +1332,10 @@ pub unsafe extern "C" fn cosmic_web_zslab_relax_f32(
 
     // Cumulative reconstruction across voxels
     let mut delta_sum = 0.0f64;
-    let total_voxels = z_len * y_len * x_len;
+    let total_voxels = match z_len.checked_mul(y_len).and_then(|v| v.checked_mul(x_len)) {
+        Some(v) => v,
+        None => return -1,
+    };
 
     for y in 0..y_len {
         for x in 0..x_len {
@@ -1384,7 +1433,10 @@ pub unsafe extern "C" fn detect_jordan_cavity_cores_f32(
     let z_len = z_dim as usize;
     let y_len = y_dim as usize;
     let x_len = x_dim as usize;
-    let total = z_len * y_len * x_len;
+    let total = match z_len.checked_mul(y_len).and_then(|v| v.checked_mul(x_len)) {
+        Some(v) => v,
+        None => return -1,
+    };
 
     // 6-way cumulative wall ray enclosure
     for i in 0..total {
@@ -1598,7 +1650,13 @@ pub unsafe extern "C" fn solve_beltrami_jet_poincare_f32(
 
     // Amplitude scale
     let mut max_amp = 0.0f32;
-    let total_2d = y_len * x_len;
+    let total_2d = match y_len.checked_mul(x_len) {
+        Some(v) => v,
+        None => return -1,
+    };
+    if z_len.checked_mul(total_2d).and_then(|v| v.checked_mul(3)).is_none() {
+        return -1;
+    }
     for i in 0..total_2d {
         let v = abs_f32(*boundary_flux.add(i));
         if v > max_amp { max_amp = v; }

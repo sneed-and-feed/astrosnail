@@ -1,23 +1,29 @@
-//! astrosnail_rs: Allocation-free #![no_std] Rust SIMD & C-ABI universal arena library.
+//! `astrosnail_rs`: Allocation-free `#![no_std]` Rust SIMD & C-ABI universal arena library.
 //!
-//! Grounded in machine-checked formal proofs (Theorems 2.1–2.9 in formalization/OcclusionTriad.lean):
-//! 1. Skew-Symmetric Bilinear Triad Operator in so(8) with exact tangent orthogonality
-//!    and spherical retraction (Theorems 2.1–2.3).
-//! 2. Multi-step unrolled Slow-Fast spherical triad cascade with 0.000e+00 radial drift (Theorem 2.6).
-//! 3. Beltrami exterior curl + 3-point discrete Morse innovation gate with 1-sample causal
+//! Grounded in machine-checked formal proofs (Theorems 2.1–2.9 in `formalization/OcclusionTriad.lean`):
+//! 1. Skew-Symmetric Bilinear Triad Operator in `so(8)` with exact tangent orthogonality
+//!    and spherical retraction (Theorems 2.1–2.4).
+//! 2. 2D Axial RoPE Medoid Relative Invariance & Patch-Averaging Attenuation (Theorem 2.5).
+//! 3. Multi-step unrolled Slow-Fast spherical triad cascade with `0.000e+00` radial drift (Theorem 2.6).
+//! 4. Beltrami exterior curl + 3-point discrete Morse innovation gate with 1-sample causal
 //!    deferral and deterministic 256-sample strided stack MAD floor (Theorem 2.7).
-//! 4. SO(6) Kelvin-Mandel tidal rotor with <= 1.14e-13 trace conservation in f64 / <= 1.0e-7 in f32 (Theorem 2.7).
-//! 5. Matrix-free 3D cosmic web Z-slab tomography with closed-form W1^marg transport and Step-0 void homotopy retraction.
-//! 6. Force-free Beltrami jet solver with 0.000e+00 radial flux escape over 16 Poincare steps.
-//! 7. Pairwise byte-disjoint, 64-byte aligned static arena < 1.50 MB fixed SRAM (1,012,352 B) with zero heap allocations.
+//! 5. `SO(6)` Kelvin-Mandel tidal rotor with `<= 1.14e-13` trace conservation in `f64` / `<= 1.0e-7` in `f32` (Theorem 2.7).
+//! 6. Matrix-free 3D cosmic web Z-slab tomography with closed-form `W1^marg` transport and Step-0 void homotopy retraction.
+//! 7. Force-free Beltrami jet solver with `0.000e+00` radial flux escape over 16 Poincare steps.
+//! 8. Pairwise byte-disjoint, 64-byte aligned static arena `< 1.50 MB` fixed SRAM (`1,012,352 B`) with zero heap allocations.
+//!
+//! All computational logic lives in [`safe_core`] under `#![forbid(unsafe_code)]`; hardware SIMD
+//! leaves are isolated in [`simd`]; this crate root provides thin, defensively validated C-ABI FFI shims.
 
 #![cfg_attr(not(any(feature = "std", test)), no_std)]
-#![allow(dead_code)]
-#![allow(unused_mut)]
-#![allow(unused_unsafe)]
 #![allow(clippy::needless_range_loop)]
+#![allow(clippy::too_many_arguments)]
 
-#[cfg(all(not(feature = "std"), not(test), not(feature = "external-panic-handler")))]
+#[cfg(all(
+    not(feature = "std"),
+    not(test),
+    not(feature = "external-panic-handler")
+))]
 #[panic_handler]
 fn panic(_info: &core::panic::PanicInfo) -> ! {
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
@@ -60,217 +66,35 @@ extern "C" {}
 #[cfg(any(feature = "std", test))]
 extern crate std;
 
+pub mod safe_core;
+mod simd;
+
 use core::cell::UnsafeCell;
 use core::ffi::c_void;
+use core::mem::size_of;
+
+pub use safe_core::{
+    abs_f32, abs_f64, bessel_j0_f64, bessel_j1_f64, exact_sphere_norm_ulp_polish, fast_exp_f64,
+    fast_sqrt, fast_sqrt_f64, trig_cos_f64, trig_sin_f64, ulp_add, AstroSnailArena,
+    AstroSnailMorseState, AstroSnailTelemetry, ASTROSNAIL_ARENA_TOTAL_BYTES,
+    ASTROSNAIL_COSMIC_VOXELS, ASTROSNAIL_GRID_X, ASTROSNAIL_GRID_Y, ASTROSNAIL_GRID_Z,
+    ASTROSNAIL_MAX_MEDOIDS, ASTROSNAIL_MAX_PIXELS, ASTROSNAIL_MAX_SKEWERS,
+    ASTROSNAIL_MORSE_CONFIRMED_TRANSIENT, ASTROSNAIL_MORSE_GLINT_REJECTED,
+    ASTROSNAIL_MORSE_NOMINAL, ASTROSNAIL_MORSE_PENDING_IMPULSE, ASTROSNAIL_RING_BUFFER_FRAMES,
+    ASTROSNAIL_RING_BUFFER_SIZE, ASTROSNAIL_ROPE_FEAT_DIM, ASTROSNAIL_ROTOR_SO6_DIM,
+    ASTROSNAIL_SO8_DIM, ASTROSNAIL_SO8_TENSOR_SIZE, ASTROSNAIL_SPATIAL_DIM,
+    ASTROSNAIL_Z_SLAB_CHUNK,
+};
 
 // ============================================================================
-// Constants & Geometry Parameters
+// Global Static Arena (.bss, 64-byte aligned, exact 1,012,352 B C-ABI contract)
 // ============================================================================
 
-pub const ASTROSNAIL_SPATIAL_DIM: usize = 128;
-pub const ASTROSNAIL_MAX_PIXELS: usize = 128 * 128; // 16,384 floats = 65,536 bytes
-pub const ASTROSNAIL_RING_BUFFER_FRAMES: usize = 8;
-pub const ASTROSNAIL_RING_BUFFER_SIZE: usize = ASTROSNAIL_MAX_PIXELS * ASTROSNAIL_RING_BUFFER_FRAMES; // 131,072 floats = 524,288 bytes
-pub const ASTROSNAIL_MAX_MEDOIDS: usize = 24;
-pub const ASTROSNAIL_ROPE_FEAT_DIM: usize = 8;
-pub const ASTROSNAIL_SO8_DIM: usize = 8;
-pub const ASTROSNAIL_SO8_TENSOR_SIZE: usize = 8 * 8 * 8; // 512 floats = 2,048 bytes
-pub const ASTROSNAIL_GRID_Z: usize = 32;
-pub const ASTROSNAIL_GRID_Y: usize = 24;
-pub const ASTROSNAIL_GRID_X: usize = 24;
-pub const ASTROSNAIL_COSMIC_VOXELS: usize = 32 * 24 * 24; // 18,432 floats = 73,728 bytes
-pub const ASTROSNAIL_Z_SLAB_CHUNK: usize = 16;
-pub const ASTROSNAIL_MAX_SKEWERS: usize = 16;
-pub const ASTROSNAIL_ROTOR_SO6_DIM: usize = 6;
-pub const ASTROSNAIL_ARENA_TOTAL_BYTES: usize = 1_012_352; // ~0.965 MB < 1.50 MB SRAM limit
-
-pub const ASTROSNAIL_MORSE_NOMINAL: i32 = 0;
-pub const ASTROSNAIL_MORSE_PENDING_IMPULSE: i32 = 1;
-pub const ASTROSNAIL_MORSE_CONFIRMED_TRANSIENT: i32 = 2;
-pub const ASTROSNAIL_MORSE_GLINT_REJECTED: i32 = 3;
-
-// ============================================================================
-// Core Data Structures
-// ============================================================================
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct AstroSnailMorseState {
-    pub v_curr: f32,
-    pub v_prev1: f32,
-    pub v_prev2: f32,
-    pub pending_v: f32,
-    pub pending_prev: f32,
-    pub variance: f32,
-    pub noise_std: f32,
-    pub sigma_thresh: f32,
-    pub pending_timestamp: f64,
-    pub gate_status: i32,
-    pub confirmed_transient_count: u32,
-    pub glint_rejected_count: u32,
-    pub total_steps: u32,
-    pub initialized: u32,
-    pub _pad: [u8; 4],
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct AstroSnailTelemetry {
-    pub fps: f32,
-    pub execution_cycles: u32,
-    pub cosmic_ray_spike_recovery_rate: f32,
-    pub glint_rejection_rate: f32,
-    pub max_radial_drift: f32,
-    pub max_trace_residual: f32,
-    pub active_generators_count: u32,
-    pub parity_residual_f32: f32,
-    pub _pad: [u8; 32],
-}
-
-/// Universal Static Arena (< 1.50 MB Fixed SRAM, 0 Heap Allocations).
-/// Pairwise byte-disjoint, 64-byte cache-line aligned sub-buffers.
-#[repr(C, align(64))]
-pub struct AstroSnailArena {
-    pub spatial_input: [f32; ASTROSNAIL_MAX_PIXELS],                 // 65,536 B (offset 0)
-    pub spatial_prev: [f32; ASTROSNAIL_MAX_PIXELS],                  // 65,536 B (offset 65,536)
-    pub salience_map: [f32; ASTROSNAIL_MAX_PIXELS],                  // 65,536 B (offset 131,072)
-    pub curl_buffer: [f32; ASTROSNAIL_MAX_PIXELS],                   // 65,536 B (offset 196,608)
-    pub ring_buffer: [f32; ASTROSNAIL_RING_BUFFER_SIZE],             // 524,288 B (offset 262,144)
-    pub mask_clock: [u8; ASTROSNAIL_MAX_PIXELS],                     // 16,384 B (offset 786,432)
-    pub mask_nope: [u8; ASTROSNAIL_MAX_PIXELS],                      // 16,384 B (offset 802,816)
-    pub mask_spike: [u8; ASTROSNAIL_MAX_PIXELS],                     // 16,384 B (offset 819,200)
-    pub cosmic_density: [f32; ASTROSNAIL_COSMIC_VOXELS],             // 73,728 B (offset 835,584)
-    pub cosmic_phi: [f32; ASTROSNAIL_COSMIC_VOXELS],                 // 73,728 B (offset 909,312)
-    pub cosmic_void_mask: [u8; ASTROSNAIL_COSMIC_VOXELS],            // 18,432 B (offset 983,040)
-    pub skewer_flux: [f32; ASTROSNAIL_MAX_SKEWERS * ASTROSNAIL_GRID_Z], // 2,048 B (offset 1,001,472)
-    pub skewer_coords: [i32; ASTROSNAIL_MAX_SKEWERS * 2 + 32],        // 256 B (offset 1,003,520)
-    pub triad_tensor_w: [f32; ASTROSNAIL_SO8_TENSOR_SIZE],          // 2,048 B (offset 1,003,776)
-    pub cascade_w_rec: [f32; ASTROSNAIL_SO8_TENSOR_SIZE],           // 2,048 B (offset 1,005,824)
-    pub medoid_coords_yx: [f32; 64],                                 // 256 B (offset 1,007,872)
-    pub medoid_features: [f32; 192],                                 // 768 B (offset 1,008,128)
-    pub causal_transition: [f32; 24 * 24],                          // 2,304 B (offset 1,008,896)
-    pub rotor_so6_m: [f64; 40],                                     // 320 B (offset 1,011,200)
-    pub rotor_c_base: [f64; 40],                                    // 320 B (offset 1,011,520)
-    pub rotor_c_rot: [f64; 40],                                     // 320 B (offset 1,011,840)
-    pub morse_state: AstroSnailMorseState,                           // 64 B (offset 1,012,160)
-    pub telemetry: AstroSnailTelemetry,                              // 64 B (offset 1,012,224)
-    pub step_counter: u32,                                          // 4 B (offset 1,012,288)
-    pub num_medoids: u32,                                           // 4 B
-    pub ring_head: u32,                                             // 4 B
-    pub width: u32,                                                 // 4 B
-    pub height: u32,                                                // 4 B
-    pub n_skewers: u32,                                             // 4 B
-    pub last_radial_drift: f32,                                     // 4 B
-    pub last_trace_residual: f32,                                   // 4 B
-    pub _pad: [u8; 32],                                             // 32 B (total size: 1,012,352 B)
-}
-
-// Compile-time static assertions
-const _: () = assert!(core::mem::size_of::<AstroSnailMorseState>() == 64);
-const _: () = assert!(core::mem::size_of::<AstroSnailTelemetry>() == 64);
-const _: () = assert!(core::mem::size_of::<AstroSnailArena>() == ASTROSNAIL_ARENA_TOTAL_BYTES);
-const _: () = assert!(core::mem::size_of::<AstroSnailArena>() <= 1_572_864);
-const _: () = assert!(core::mem::size_of::<AstroSnailArena>().is_multiple_of(64));
+const _: () = assert!(core::mem::size_of::<AstroSnailArena>() == 1_012_352);
 const _: () = assert!(core::mem::align_of::<AstroSnailArena>() == 64);
+const _: () = assert!(core::mem::offset_of!(AstroSnailTelemetry, cosmic_ray_spike_recovery_rate) == 8);
 
-const _: () = assert!(core::mem::offset_of!(AstroSnailArena, spatial_input) == 0);
-const _: () = assert!(core::mem::offset_of!(AstroSnailArena, spatial_prev) == 65_536);
-const _: () = assert!(core::mem::offset_of!(AstroSnailArena, salience_map) == 131_072);
-const _: () = assert!(core::mem::offset_of!(AstroSnailArena, curl_buffer) == 196_608);
-const _: () = assert!(core::mem::offset_of!(AstroSnailArena, ring_buffer) == 262_144);
-const _: () = assert!(core::mem::offset_of!(AstroSnailArena, mask_clock) == 786_432);
-const _: () = assert!(core::mem::offset_of!(AstroSnailArena, mask_nope) == 802_816);
-const _: () = assert!(core::mem::offset_of!(AstroSnailArena, mask_spike) == 819_200);
-const _: () = assert!(core::mem::offset_of!(AstroSnailArena, cosmic_density) == 835_584);
-const _: () = assert!(core::mem::offset_of!(AstroSnailArena, cosmic_phi) == 909_312);
-const _: () = assert!(core::mem::offset_of!(AstroSnailArena, cosmic_void_mask) == 983_040);
-const _: () = assert!(core::mem::offset_of!(AstroSnailArena, skewer_flux) == 1_001_472);
-const _: () = assert!(core::mem::offset_of!(AstroSnailArena, skewer_coords) == 1_003_520);
-const _: () = assert!(core::mem::offset_of!(AstroSnailArena, triad_tensor_w) == 1_003_776);
-const _: () = assert!(core::mem::offset_of!(AstroSnailArena, cascade_w_rec) == 1_005_824);
-const _: () = assert!(core::mem::offset_of!(AstroSnailArena, medoid_coords_yx) == 1_007_872);
-const _: () = assert!(core::mem::offset_of!(AstroSnailArena, medoid_features) == 1_008_128);
-const _: () = assert!(core::mem::offset_of!(AstroSnailArena, causal_transition) == 1_008_896);
-const _: () = assert!(core::mem::offset_of!(AstroSnailArena, rotor_so6_m) == 1_011_200);
-const _: () = assert!(core::mem::offset_of!(AstroSnailArena, rotor_c_base) == 1_011_520);
-const _: () = assert!(core::mem::offset_of!(AstroSnailArena, rotor_c_rot) == 1_011_840);
-const _: () = assert!(core::mem::offset_of!(AstroSnailArena, morse_state) == 1_012_160);
-const _: () = assert!(core::mem::offset_of!(AstroSnailArena, telemetry) == 1_012_224);
-const _: () = assert!(core::mem::offset_of!(AstroSnailArena, step_counter) == 1_012_288);
-
-impl Default for AstroSnailArena {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl AstroSnailArena {
-    pub const fn new() -> Self {
-        Self {
-            spatial_input: [0.0; ASTROSNAIL_MAX_PIXELS],
-            spatial_prev: [0.0; ASTROSNAIL_MAX_PIXELS],
-            salience_map: [0.0; ASTROSNAIL_MAX_PIXELS],
-            curl_buffer: [0.0; ASTROSNAIL_MAX_PIXELS],
-            ring_buffer: [0.0; ASTROSNAIL_RING_BUFFER_SIZE],
-            mask_clock: [0; ASTROSNAIL_MAX_PIXELS],
-            mask_nope: [0; ASTROSNAIL_MAX_PIXELS],
-            mask_spike: [0; ASTROSNAIL_MAX_PIXELS],
-            cosmic_density: [0.0; ASTROSNAIL_COSMIC_VOXELS],
-            cosmic_phi: [0.0; ASTROSNAIL_COSMIC_VOXELS],
-            cosmic_void_mask: [0; ASTROSNAIL_COSMIC_VOXELS],
-            skewer_flux: [0.0; ASTROSNAIL_MAX_SKEWERS * ASTROSNAIL_GRID_Z],
-            skewer_coords: [0; ASTROSNAIL_MAX_SKEWERS * 2 + 32],
-            triad_tensor_w: [0.0; ASTROSNAIL_SO8_TENSOR_SIZE],
-            cascade_w_rec: [0.0; ASTROSNAIL_SO8_TENSOR_SIZE],
-            medoid_coords_yx: [0.0; 64],
-            medoid_features: [0.0; 192],
-            causal_transition: [0.0; 24 * 24],
-            rotor_so6_m: [0.0; 40],
-            rotor_c_base: [0.0; 40],
-            rotor_c_rot: [0.0; 40],
-            morse_state: AstroSnailMorseState {
-                v_curr: 0.0,
-                v_prev1: 0.0,
-                v_prev2: 0.0,
-                pending_v: 0.0,
-                pending_prev: 0.0,
-                variance: 1.0,
-                noise_std: 1.0,
-                sigma_thresh: 4.0,
-                pending_timestamp: 0.0,
-                gate_status: 0,
-                confirmed_transient_count: 0,
-                glint_rejected_count: 0,
-                total_steps: 0,
-                initialized: 0,
-                _pad: [0; 4],
-            },
-            telemetry: AstroSnailTelemetry {
-                fps: 0.0,
-                execution_cycles: 0,
-                cosmic_ray_spike_recovery_rate: 1.0,
-                glint_rejection_rate: 1.0,
-                max_radial_drift: 0.0,
-                max_trace_residual: 0.0,
-                active_generators_count: 0,
-                parity_residual_f32: 0.0,
-                _pad: [0; 32],
-            },
-            step_counter: 0,
-            num_medoids: 0,
-            ring_head: 0,
-            width: 128,
-            height: 128,
-            n_skewers: 0,
-            last_radial_drift: 0.0,
-            last_trace_residual: 0.0,
-            _pad: [0; 32],
-        }
-    }
-}
-
-// Global static arena for zero-allocation runtime (UnsafeCell wrapper avoids static_mut_refs UB)
-#[repr(transparent)]
+#[repr(C, align(64))]
 struct GlobalArenaCell(UnsafeCell<AstroSnailArena>);
 
 // SAFETY: Single-owner C-ABI static arena; caller is responsible for synchronizing cross-thread access.
@@ -279,269 +103,39 @@ unsafe impl Sync for GlobalArenaCell {}
 static GLOBAL_ARENA: GlobalArenaCell = GlobalArenaCell(UnsafeCell::new(AstroSnailArena::new()));
 
 // ============================================================================
-// Math Primitives & Pass-2 Float32 ULP Polish
+// FFI Defensive Boundary Helpers
 // ============================================================================
 
 #[inline(always)]
-pub fn abs_f32(x: f32) -> f32 {
-    f32::from_bits(x.to_bits() & 0x7fff_ffff)
+fn byte_ranges_overlap(a_addr: usize, a_bytes: usize, b_addr: usize, b_bytes: usize) -> bool {
+    if a_bytes == 0 || b_bytes == 0 {
+        return false;
+    }
+    a_addr < b_addr.saturating_add(b_bytes) && b_addr < a_addr.saturating_add(a_bytes)
 }
 
 #[inline(always)]
-pub fn abs_f64(x: f64) -> f64 {
-    f64::from_bits(x.to_bits() & 0x7fff_ffff_ffff_ffff)
-}
-
-#[inline(always)]
-pub fn fast_sqrt(x: f32) -> f32 {
-    if x <= 0.0 {
-        return 0.0;
-    }
-    if !x.is_finite() {
-        return x;
-    }
-    #[cfg(target_arch = "x86_64")]
-    unsafe {
-        use core::arch::x86_64::*;
-        _mm_cvtss_f32(_mm_sqrt_ss(_mm_set_ss(x)))
-    }
-    #[cfg(not(target_arch = "x86_64"))]
-    {
-        let xd = x as f64;
-        let mut guess = f64::from_bits((xd.to_bits() >> 1) + (1023u64 << 51));
-        for _ in 0..6 {
-            guess = 0.5 * (guess + xd / guess);
-        }
-        guess as f32
-    }
-}
-
-#[inline(always)]
-pub fn fast_sqrt_f64(x: f64) -> f64 {
-    if x <= 0.0 {
-        return 0.0;
-    }
-    if !x.is_finite() {
-        return x;
-    }
-    #[cfg(target_arch = "x86_64")]
-    unsafe {
-        use core::arch::x86_64::*;
-        _mm_cvtsd_f64(_mm_sqrt_sd(_mm_setzero_pd(), _mm_set_sd(x)))
-    }
-    #[cfg(not(target_arch = "x86_64"))]
-    {
-        let mut guess = f64::from_bits((x.to_bits() >> 1) + (1023u64 << 51));
-        for _ in 0..6 {
-            guess = 0.5 * (guess + x / guess);
-        }
-        guess
-    }
-}
-
-#[inline(always)]
-pub fn fast_exp_f64(x: f64) -> f64 {
-    if x.is_nan() {
-        return x;
-    }
-    if x > 709.0 {
-        return f64::INFINITY;
-    }
-    if x < -709.0 {
-        return 0.0;
-    }
-    // Argument reduction: e^x = 2^k * e^r, r = x - k * ln(2)
-    let inv_ln2 = core::f64::consts::LOG2_E;
-    let ln2_hi = 0.6931471803691238;
-    let ln2_lo = 1.9082149292705877e-10;
-    let k = ((x * inv_ln2 + if x >= 0.0 { 0.5 } else { -0.5 }) as i32).clamp(-1022, 1023);
-    let k_f = k as f64;
-    let r = (x - k_f * ln2_hi) - k_f * ln2_lo;
-    // Pade / Taylor approximation on [-ln(2)/2, ln(2)/2]
-    let r2 = r * r;
-    let p = r * (1.0 + r2 * (0.16666666666666666 + r2 * 0.001984126984126984));
-    let q = 2.0 + r2 * (0.08333333333333333 + r2 * 0.0001984126984126984);
-    let exp_r = 1.0 + 2.0 * p / (q - p);
-    let scale = f64::from_bits(((k + 1023) as u64) << 52);
-    exp_r * scale
-}
-
-/// Bessel function J0(x) for force-free Beltrami jet solutions
-pub fn bessel_j0_f64(x: f64) -> f64 {
-    let ax = abs_f64(x);
-    if ax < 3.75 {
-        let y = (x / 3.75) * (x / 3.75);
-        1.0 + y * (-2.2499997 + y * (1.2656208 + y * (-0.3163866 + y * (0.0444479 + y * (-0.0039444 + y * 0.0002100)))))
+fn checked_byte_len<T>(count: usize) -> Option<usize> {
+    let bytes = count.checked_mul(size_of::<T>())?;
+    if bytes <= isize::MAX as usize {
+        Some(bytes)
     } else {
-        let y = 3.75 / ax;
-        let f0 = 0.79788456 + y * (-0.00000077 + y * (-0.00552740 + y * (0.00009512 + y * (0.00137237 + y * (-0.00072805 + y * 0.00014476)))));
-        let theta0 = ax - core::f64::consts::FRAC_PI_4 + y * (-0.04166397 + y * (-0.00003954 + y * (0.00262573 + y * (-0.00054125 + y * (-0.00029333 + y * 0.00013558)))));
-        // Simple trigonometric reduction
-        f0 * trig_cos_f64(theta0) / fast_sqrt_f64(ax)
-    }
-}
-
-/// Bessel function J1(x) for force-free Beltrami jet solutions
-pub fn bessel_j1_f64(x: f64) -> f64 {
-    let ax = abs_f64(x);
-    if ax < 3.75 {
-        let y = (x / 3.75) * (x / 3.75);
-        let ans = ax * (0.5 + y * (-0.56249985 + y * (0.21093573 + y * (-0.03954289 + y * (0.00443319 + y * (-0.00031761 + y * 0.00001109))))));
-        if x < 0.0 { -ans } else { ans }
-    } else {
-        let y = 3.75 / ax;
-        let f1 = 0.79788456 + y * (0.00000156 + y * (0.01659667 + y * (0.00017105 + y * (-0.00249511 + y * (0.00113653 + y * -0.00020033)))));
-        let theta1 = ax - 2.35619449 + y * (0.04166397 + y * (-0.00003954 + y * (-0.00262573 + y * (-0.00054125 + y * (0.00029333 + y * 0.00013558)))));
-        let ans = f1 * trig_cos_f64(theta1) / fast_sqrt_f64(ax);
-        if x < 0.0 { -ans } else { ans }
-    }
-}
-
-pub fn trig_cos_f64(x: f64) -> f64 {
-    if !x.is_finite() {
-        return f64::NAN;
-    }
-    // Quadrant reduction without libm fmod
-    let two_pi = core::f64::consts::TAU;
-    let pi_2 = core::f64::consts::FRAC_PI_2;
-    let k = (x / two_pi) as i64;
-    let mut z = x - (k as f64) * two_pi;
-    if z < 0.0 {
-        z += two_pi;
-    }
-    if z >= two_pi {
-        z -= two_pi;
-    }
-    let quad = ((z / pi_2) as i32).clamp(0, 3);
-    let rem = (z - (quad as f64) * pi_2).clamp(0.0, pi_2);
-    match quad {
-        0 => taylor_cos(rem),
-        1 => -taylor_sin(rem),
-        2 => -taylor_cos(rem),
-        _ => taylor_sin(rem),
-    }
-}
-
-fn taylor_cos(x: f64) -> f64 {
-    let x2 = x * x;
-    1.0 - x2 * (0.5 - x2 * (1.0 / 24.0 - x2 * (1.0 / 720.0 - x2 / 40320.0)))
-}
-
-fn taylor_sin(x: f64) -> f64 {
-    let x2 = x * x;
-    x * (1.0 - x2 * (1.0 / 6.0 - x2 * (1.0 / 120.0 - x2 * (1.0 / 5040.0 - x2 / 362880.0))))
-}
-
-#[inline(always)]
-pub fn ulp_add(f: f32, delta: i32) -> f32 {
-    if f.is_nan() || f.is_infinite() {
-        return f;
-    }
-    let bits = f.to_bits();
-    let is_neg = (bits & 0x8000_0000) != 0;
-    let mag = (bits & 0x7fff_ffff) as i64;
-    let signed_mag = if is_neg { -mag } else { mag };
-    let new_signed = signed_mag + delta as i64;
-    if new_signed >= 0 {
-        f32::from_bits(new_signed as u32)
-    } else {
-        f32::from_bits(((-new_signed) as u32) | 0x8000_0000)
+        None
     }
 }
 
 #[inline(always)]
-fn eval_norm_sq_slice(v: &[f32]) -> f32 {
-    let mut sum = 0.0f32;
-    for &x in v {
-        sum += x * x;
-    }
-    sum
+fn ptr_aligned_or_null<T>(ptr: *const T) -> bool {
+    ptr.is_null() || ptr.is_aligned()
 }
 
-/// Exact IEEE-754 float32 radial norm ULP polish guaranteeing bounded 1-ULP precision
-/// without polluting zero coordinates (Theorems 2.3, 2.6).
-pub fn exact_sphere_norm_ulp_polish(v: &mut [f32], target_sq: f32) {
-    let dim = v.len();
-    let cur_sq = eval_norm_sq_slice(v);
-    let mut best_err = abs_f32(cur_sq - target_sq);
-    if best_err == 0.0 {
-        return;
-    }
-
-    // Pass 1: Coordinate-wise 1-ULP refinement on non-zero entries
-    for _iter in 0..2 {
-        let mut improved = false;
-        for k in 0..dim {
-            let vk = v[k];
-            if vk == 0.0 {
-                continue;
-            }
-            for step in [-1, 1] {
-                let cand = ulp_add(vk, step);
-                let old_vk = v[k];
-                v[k] = cand;
-                let cand_sq = eval_norm_sq_slice(v);
-                let err = abs_f32(cand_sq - target_sq);
-                if err < best_err {
-                    best_err = err;
-                    improved = true;
-                    if best_err == 0.0 {
-                        return;
-                    }
-                } else {
-                    v[k] = old_vk;
-                }
-            }
-        }
-        if !improved {
-            break;
-        }
-    }
-
-    // Pass 2: Bounded 2-coordinate 1-ULP refinement on non-zero pairs
-    if best_err > 0.0 && dim >= 2 {
-        let mut best_pair: Option<(usize, f32, usize, f32)> = None;
-        for k1 in 0..dim {
-            let orig_vk1 = v[k1];
-            if abs_f32(orig_vk1) <= 1e-12 {
-                continue;
-            }
-            for k2 in (k1 + 1)..dim {
-                let orig_vk2 = v[k2];
-                if abs_f32(orig_vk2) <= 1e-12 {
-                    continue;
-                }
-                for step1 in [-1, 1] {
-                    let c1 = ulp_add(orig_vk1, step1);
-                    v[k1] = c1;
-                    for step2 in [-1, 1] {
-                        let c2 = ulp_add(orig_vk2, step2);
-                        v[k2] = c2;
-                        let cand_sq = eval_norm_sq_slice(v);
-                        let err = abs_f32(cand_sq - target_sq);
-                        if err < best_err {
-                            best_err = err;
-                            best_pair = Some((k1, c1, k2, c2));
-                            if best_err == 0.0 {
-                                return;
-                            }
-                        }
-                    }
-                    v[k2] = orig_vk2;
-                }
-                v[k1] = orig_vk1;
-            }
-        }
-
-        if let Some((k1, c1, k2, c2)) = best_pair {
-            v[k1] = c1;
-            v[k2] = c2;
-        }
-    }
+#[inline(always)]
+fn ptr_mut_aligned_or_null<T>(ptr: *mut T) -> bool {
+    ptr.is_null() || ptr.is_aligned()
 }
 
 // ============================================================================
-// Arena Lifecycle & Global Accessors
+// Arena Lifecycle & Global Accessors (4 C-ABI Symbols)
 // ============================================================================
 
 #[no_mangle]
@@ -564,19 +158,15 @@ pub unsafe extern "C" fn astrosnail_arena_init(arena_ptr: *mut c_void, arena_byt
     }
     let p = arena_ptr as *mut u8;
     core::ptr::write_bytes(p, 0, ASTROSNAIL_ARENA_TOTAL_BYTES);
-    let arena = arena_ptr as *mut AstroSnailArena;
-    (*arena).width = 128;
-    (*arena).height = 128;
-    (*arena).morse_state.variance = 1.0;
-    (*arena).morse_state.noise_std = 1.0;
-    (*arena).morse_state.sigma_thresh = 4.0;
+    let arena = &mut *(arena_ptr as *mut AstroSnailArena);
+    safe_core::apply_arena_defaults(arena);
     0
 }
 
 /// Resets the universal static arena to initial zero state.
 ///
 /// # Safety
-/// `arena_ptr` must point to a valid, initialized `AstroSnailArena`.
+/// `arena_ptr` must point to a valid, initialized, 64-byte-aligned `AstroSnailArena` (or null).
 #[no_mangle]
 pub unsafe extern "C" fn astrosnail_arena_reset(arena_ptr: *mut c_void) {
     if arena_ptr.is_null() {
@@ -595,13 +185,13 @@ pub unsafe extern "C" fn astrosnail_arena_global() -> *mut AstroSnailArena {
 }
 
 // ============================================================================
-// Operator 1: Beltrami Exterior Curl, Discrete Morse Gate, & MAD Floor
+// Operator 1: Beltrami Exterior Curl, Discrete Morse Gate, & MAD Floor (3 C-ABI Symbols)
 // ============================================================================
 
 /// Computes spatial MAD floor over 256 strided samples.
 ///
 /// # Safety
-/// `salience` must point to a buffer of at least `total_pixels` floats.
+/// `salience` must point to a 4-byte-aligned buffer of at least `total_pixels` floats.
 /// If `clock_mask` is non-null, it must point to a buffer of at least `total_pixels` bytes.
 #[no_mangle]
 pub unsafe extern "C" fn compute_spatial_mad_floor_256_c(
@@ -609,65 +199,27 @@ pub unsafe extern "C" fn compute_spatial_mad_floor_256_c(
     clock_mask: *const u8,
     total_pixels: usize,
 ) -> f32 {
-    if salience.is_null() || total_pixels == 0 {
+    if salience.is_null() || !salience.is_aligned() || total_pixels == 0 {
         return 0.0;
     }
-    let mut samples = [0.0f32; 256];
-    for i in 0..256 {
-        let p_idx = (i * 64) % total_pixels;
-        let mut val = *salience.add(p_idx);
-        if !val.is_finite() {
-            val = 0.0;
-        }
-        if !clock_mask.is_null() && *clock_mask.add(p_idx) != 0 {
-            val = 0.0;
-        }
-        samples[i] = val;
+    if checked_byte_len::<f32>(total_pixels).is_none() {
+        return 0.0;
     }
-
-    // In-place Shell Sort on 256 samples with Ciura gaps [132, 57, 23, 10, 4, 1]
-    let gaps = [132usize, 57, 23, 10, 4, 1];
-    for &gap in &gaps {
-        for i in gap..256 {
-            let temp = samples[i];
-            let mut j = i;
-            while j >= gap && samples[j - gap] > temp {
-                samples[j] = samples[j - gap];
-                j -= gap;
-            }
-            samples[j] = temp;
-        }
-    }
-
-    let med_val = 0.5f32 * (samples[127] + samples[128]);
-
-    let mut devs = [0.0f32; 256];
-    for i in 0..256 {
-        devs[i] = abs_f32(samples[i] - med_val);
-    }
-
-    for &gap in &gaps {
-        for i in gap..256 {
-            let temp = devs[i];
-            let mut j = i;
-            while j >= gap && devs[j - gap] > temp {
-                devs[j] = devs[j - gap];
-                j -= gap;
-            }
-            devs[j] = temp;
-        }
-    }
-
-    let mad_val = 0.5f32 * (devs[127] + devs[128]);
-    med_val + (5.5f32 * 1.4826f32) * mad_val
+    let sal_slice = core::slice::from_raw_parts(salience, total_pixels);
+    let mask_opt = if clock_mask.is_null() {
+        None
+    } else {
+        Some(core::slice::from_raw_parts(clock_mask, total_pixels))
+    };
+    safe_core::compute_spatial_mad_floor_256(sal_slice, mask_opt)
 }
 
 /// Beltrami exterior curl, discrete Morse gate, and MAD floor operator.
 ///
 /// # Safety
-/// `curr_frame` and `out_salience` must point to valid buffers of `width * height` floats.
-/// If non-null, `_prev_frame` and `clock_mask` must point to `width * height` elements.
-/// `out_spikes` and `out_mad_floor`, if non-null, must point to valid writable locations.
+/// `curr_frame` and `out_salience` must point to valid, non-overlapping, 4B-aligned buffers of
+/// `width * height` floats. Optional `clock_mask`, `out_spikes`, and `out_mad_floor` must be
+/// properly aligned and non-overlapping with writable outputs.
 #[no_mangle]
 pub unsafe extern "C" fn beltrami_morse_transient_gate_f32(
     curr_frame: *const f32,
@@ -679,111 +231,72 @@ pub unsafe extern "C" fn beltrami_morse_transient_gate_f32(
     out_spikes: *mut u8,
     out_mad_floor: *mut f32,
 ) -> i32 {
-    if curr_frame.is_null() || out_salience.is_null() || height <= 0 || width <= 0 {
+    if curr_frame.is_null()
+        || !curr_frame.is_aligned()
+        || out_salience.is_null()
+        || !out_salience.is_aligned()
+        || !ptr_mut_aligned_or_null(out_mad_floor)
+        || height <= 0
+        || width <= 0
+    {
         return -1;
     }
     let h = height as usize;
     let w = width as usize;
-    let total = match h.checked_mul(w) {
-        Some(v) => v,
-        None => return -1,
+    let Some(total) = h.checked_mul(w) else {
+        return -1;
+    };
+    let Some(f32_bytes) = checked_byte_len::<f32>(total) else {
+        return -1;
     };
 
-    // Zero boundary rows and columns
-    for x in 0..w {
-        *out_salience.add(x) = 0.0;
-        *out_salience.add((h - 1) * w + x) = 0.0;
+    let curr_addr = curr_frame as usize;
+    let sal_addr = out_salience as usize;
+    if byte_ranges_overlap(curr_addr, f32_bytes, sal_addr, f32_bytes) {
+        return -1;
     }
-    for y in 0..h {
-        *out_salience.add(y * w) = 0.0;
-        *out_salience.add(y * w + (w - 1)) = 0.0;
+    if !clock_mask.is_null() && byte_ranges_overlap(clock_mask as usize, total, sal_addr, f32_bytes) {
+        return -1;
     }
-
-    // Centered 3x3 Sobel gradient magnitude
-    for y in 1..(h - 1) {
-        let row_m1 = curr_frame.add((y - 1) * w);
-        let row_0 = curr_frame.add(y * w);
-        let row_p1 = curr_frame.add((y + 1) * w);
-        let out_row = out_salience.add(y * w);
-
-        let mut x = 1;
-        #[cfg(target_arch = "x86_64")]
-        {
-            #[cfg(target_feature = "avx2")]
-            while x + 8 < w {
-                use core::arch::x86_64::*;
-                let r_m1_m1 = _mm256_loadu_ps(row_m1.add(x - 1));
-                let r_m1_0  = _mm256_loadu_ps(row_m1.add(x));
-                let r_m1_p1 = _mm256_loadu_ps(row_m1.add(x + 1));
-
-                let r_0_m1  = _mm256_loadu_ps(row_0.add(x - 1));
-                let r_0_p1  = _mm256_loadu_ps(row_0.add(x + 1));
-
-                let r_p1_m1 = _mm256_loadu_ps(row_p1.add(x - 1));
-                let r_p1_0  = _mm256_loadu_ps(row_p1.add(x));
-                let r_p1_p1 = _mm256_loadu_ps(row_p1.add(x + 1));
-
-                // gy = 0.125 * ((r_p1_m1 + 2*r_p1_0 + r_p1_p1) - (r_m1_m1 + 2*r_m1_0 + r_m1_p1))
-                let two = _mm256_set1_ps(2.0);
-                let p1_sum = _mm256_add_ps(_mm256_add_ps(r_p1_m1, _mm256_mul_ps(two, r_p1_0)), r_p1_p1);
-                let m1_sum = _mm256_add_ps(_mm256_add_ps(r_m1_m1, _mm256_mul_ps(two, r_m1_0)), r_m1_p1);
-                let gy = _mm256_mul_ps(_mm256_set1_ps(0.125), _mm256_sub_ps(p1_sum, m1_sum));
-
-                // gx = 0.125 * ((r_m1_p1 + 2*r_0_p1 + r_p1_p1) - (r_m1_m1 + 2*r_0_m1 + r_p1_m1))
-                let p1_x = _mm256_add_ps(_mm256_add_ps(r_m1_p1, _mm256_mul_ps(two, r_0_p1)), r_p1_p1);
-                let m1_x = _mm256_add_ps(_mm256_add_ps(r_m1_m1, _mm256_mul_ps(two, r_0_m1)), r_p1_m1);
-                let gx = _mm256_mul_ps(_mm256_set1_ps(0.125), _mm256_sub_ps(p1_x, m1_x));
-
-                let mag = _mm256_sqrt_ps(_mm256_add_ps(_mm256_mul_ps(gx, gx), _mm256_mul_ps(gy, gy)));
-                _mm256_storeu_ps(out_row.add(x), mag);
-
-                x += 8;
-            }
-        }
-
-        while x < w - 1 {
-            let ym1_xm1 = *row_m1.add(x - 1);
-            let ym1_x0  = *row_m1.add(x);
-            let ym1_xp1 = *row_m1.add(x + 1);
-
-            let y0_xm1  = *row_0.add(x - 1);
-            let y0_xp1  = *row_0.add(x + 1);
-
-            let yp1_xm1 = *row_p1.add(x - 1);
-            let yp1_x0  = *row_p1.add(x);
-            let yp1_xp1 = *row_p1.add(x + 1);
-
-            let gy = 0.125f32 * ((yp1_xm1 + 2.0 * yp1_x0 + yp1_xp1) - (ym1_xm1 + 2.0 * ym1_x0 + ym1_xp1));
-            let gx = 0.125f32 * ((ym1_xp1 + 2.0 * y0_xp1 + yp1_xp1) - (ym1_xm1 + 2.0 * y0_xm1 + yp1_xm1));
-            *out_row.add(x) = fast_sqrt(gx * gx + gy * gy);
-            x += 1;
-        }
-    }
-
-    let mad_floor = compute_spatial_mad_floor_256_c(out_salience, clock_mask, total);
-    if !out_mad_floor.is_null() {
-        *out_mad_floor = mad_floor;
-    }
-
     if !out_spikes.is_null() {
-        for i in 0..total {
-            let sal = *out_salience.add(i);
-            let mut is_spike = if sal >= mad_floor && sal > 0.0 { 1u8 } else { 0u8 };
-            if !clock_mask.is_null() && *clock_mask.add(i) != 0 {
-                is_spike = 0;
-            }
-            *out_spikes.add(i) = is_spike;
+        let spk_addr = out_spikes as usize;
+        if byte_ranges_overlap(spk_addr, total, sal_addr, f32_bytes)
+            || byte_ranges_overlap(spk_addr, total, curr_addr, f32_bytes)
+            || (!clock_mask.is_null() && byte_ranges_overlap(spk_addr, total, clock_mask as usize, total))
+        {
+            return -1;
         }
     }
 
-    0
+    let curr_slice = core::slice::from_raw_parts(curr_frame, total);
+    let mask_opt = if clock_mask.is_null() {
+        None
+    } else {
+        Some(core::slice::from_raw_parts(clock_mask, total))
+    };
+    let sal_slice = core::slice::from_raw_parts_mut(out_salience, total);
+    let spikes_opt = if out_spikes.is_null() {
+        None
+    } else {
+        Some(core::slice::from_raw_parts_mut(out_spikes, total))
+    };
+
+    match safe_core::beltrami_morse_transient_gate(curr_slice, mask_opt, h, w, sal_slice, spikes_opt) {
+        Ok(mad_floor) => {
+            if !out_mad_floor.is_null() {
+                *out_mad_floor = mad_floor;
+            }
+            0
+        }
+        Err(rc) => rc,
+    }
 }
 
 /// 1D discrete Morse innovation step with causal deferral.
 ///
 /// # Safety
-/// `state` must point to a valid, initialized `AstroSnailMorseState`.
-/// `out_gate_status` and `out_update_applied`, if non-null, must be writable.
+/// `state` must point to a valid, 8B-aligned `AstroSnailMorseState`.
+/// `out_gate_status` and `out_update_applied`, if non-null, must be 4B-aligned and non-overlapping with `state`.
 #[no_mangle]
 pub unsafe extern "C" fn morse_transient_gate_step_1d_f32(
     state: *mut AstroSnailMorseState,
@@ -792,125 +305,45 @@ pub unsafe extern "C" fn morse_transient_gate_step_1d_f32(
     out_gate_status: *mut i32,
     out_update_applied: *mut u32,
 ) -> i32 {
-    if state.is_null() {
+    if state.is_null()
+        || !state.is_aligned()
+        || !ptr_mut_aligned_or_null(out_gate_status)
+        || !ptr_mut_aligned_or_null(out_update_applied)
+    {
         return -1;
     }
-    let st = &mut *state;
-    if !val.is_finite() {
-        if !out_gate_status.is_null() { *out_gate_status = ASTROSNAIL_MORSE_NOMINAL; }
-        if !out_update_applied.is_null() { *out_update_applied = 0; }
-        return 0;
+    let st_addr = state as usize;
+    let st_bytes = size_of::<AstroSnailMorseState>();
+    if !out_gate_status.is_null()
+        && byte_ranges_overlap(st_addr, st_bytes, out_gate_status as usize, size_of::<i32>())
+    {
+        return -1;
+    }
+    if !out_update_applied.is_null()
+        && byte_ranges_overlap(st_addr, st_bytes, out_update_applied as usize, size_of::<u32>())
+    {
+        return -1;
     }
 
-    st.total_steps += 1;
-
-    if st.initialized == 0 {
-        st.v_curr = val;
-        st.v_prev1 = val;
-        st.initialized = 1;
-        st.gate_status = ASTROSNAIL_MORSE_NOMINAL;
-        if !out_gate_status.is_null() { *out_gate_status = ASTROSNAIL_MORSE_NOMINAL; }
-        if !out_update_applied.is_null() { *out_update_applied = 1; }
-        return 0;
+    let (status, applied) = safe_core::morse_transient_gate_step_1d(&mut *state, val, timestamp);
+    if !out_gate_status.is_null() {
+        *out_gate_status = status;
     }
-
-    if st.gate_status == ASTROSNAIL_MORSE_PENDING_IMPULSE {
-        let v_prev = st.pending_prev;
-        let v_spike = st.pending_v;
-        let v_curr = val;
-
-        let d_minus = v_spike - v_prev;
-        let d_plus = v_spike - v_curr;
-        let i_morse = d_minus * d_plus;
-
-        let return_diff = abs_f32(v_curr - v_prev);
-        let step_diff = abs_f32(v_curr - v_spike);
-        let spike_amp = abs_f32(v_spike - v_prev);
-        let thresh = st.sigma_thresh * st.noise_std;
-        let persistence_thresh = 3.5f32 * st.noise_std;
-
-        // Glitch rejection
-        if i_morse > 0.0 && step_diff >= 0.5 * spike_amp && return_diff < 0.5 * spike_amp {
-            st.gate_status = ASTROSNAIL_MORSE_NOMINAL;
-            st.glint_rejected_count += 1;
-            st.v_prev1 = v_prev;
-            st.v_curr = v_curr;
-            let diff = abs_f32(v_curr - v_prev);
-            st.variance = 0.95 * st.variance + 0.05 * if diff * diff > 1e-6 { diff * diff } else { 1e-6 };
-            st.noise_std = fast_sqrt(st.variance).max(1e-4);
-            if !out_gate_status.is_null() { *out_gate_status = ASTROSNAIL_MORSE_GLINT_REJECTED; }
-            if !out_update_applied.is_null() { *out_update_applied = 0; }
-            return 0;
-        }
-
-        // Opposite or escalating spike
-        let is_opp_spike = (v_curr - v_prev) * (v_spike - v_prev) < 0.0 && return_diff > thresh;
-        let is_escalating_spike = step_diff > thresh && return_diff > spike_amp;
-        if is_opp_spike || is_escalating_spike {
-            st.gate_status = ASTROSNAIL_MORSE_PENDING_IMPULSE;
-            st.pending_v = v_curr;
-            st.pending_prev = v_prev;
-            st.pending_timestamp = timestamp;
-            if !out_gate_status.is_null() { *out_gate_status = ASTROSNAIL_MORSE_PENDING_IMPULSE; }
-            if !out_update_applied.is_null() { *out_update_applied = 0; }
-            return 0;
-        }
-
-        // Confirmed transient
-        let same_polarity = d_minus * (v_curr - v_prev) > 0.0;
-        if same_polarity && return_diff >= persistence_thresh && return_diff >= 0.5 * spike_amp {
-            st.gate_status = ASTROSNAIL_MORSE_NOMINAL;
-            st.confirmed_transient_count += 1;
-            st.v_prev1 = v_spike;
-            st.v_curr = v_curr;
-            if !out_gate_status.is_null() { *out_gate_status = ASTROSNAIL_MORSE_CONFIRMED_TRANSIENT; }
-            if !out_update_applied.is_null() { *out_update_applied = 1; }
-            return 0;
-        } else {
-            st.gate_status = ASTROSNAIL_MORSE_NOMINAL;
-            st.v_prev1 = v_spike;
-            st.v_curr = v_curr;
-            let diff = abs_f32(v_curr - v_prev);
-            st.variance = 0.95 * st.variance + 0.05 * if diff * diff > 1e-6 { diff * diff } else { 1e-6 };
-            st.noise_std = fast_sqrt(st.variance).max(1e-4);
-            if !out_gate_status.is_null() { *out_gate_status = ASTROSNAIL_MORSE_NOMINAL; }
-            if !out_update_applied.is_null() { *out_update_applied = 1; }
-            return 0;
-        }
+    if !out_update_applied.is_null() {
+        *out_update_applied = applied;
     }
-
-    // Nominal evaluation
-    let diff = abs_f32(val - st.v_curr);
-    let thresh = st.sigma_thresh * st.noise_std;
-
-    if diff > thresh {
-        st.gate_status = ASTROSNAIL_MORSE_PENDING_IMPULSE;
-        st.pending_v = val;
-        st.pending_timestamp = timestamp;
-        st.pending_prev = st.v_curr;
-        if !out_gate_status.is_null() { *out_gate_status = ASTROSNAIL_MORSE_PENDING_IMPULSE; }
-        if !out_update_applied.is_null() { *out_update_applied = 0; }
-    } else {
-        st.v_prev1 = st.v_curr;
-        st.v_curr = val;
-        st.variance = 0.95 * st.variance + 0.05 * if diff * diff > 1e-6 { diff * diff } else { 1e-6 };
-        st.noise_std = fast_sqrt(st.variance).max(1e-4);
-        if !out_gate_status.is_null() { *out_gate_status = ASTROSNAIL_MORSE_NOMINAL; }
-        if !out_update_applied.is_null() { *out_update_applied = 1; }
-    }
-
     0
 }
 
 // ============================================================================
-// Operator 2: Ephemeris Clock / Nope Content Splitter
+// Operator 2: Ephemeris Clock / Nope Content Splitter (1 C-ABI Symbol)
 // ============================================================================
 
 /// Ephemeris Clock / Nope split operator.
 ///
 /// # Safety
-/// `flux_stream` must point to at least `length` floats.
-/// `out_clock_mask` and `out_nope_residual` must point to valid writable buffers of appropriate size.
+/// `flux_stream` and `out_nope_residual` must be 4B-aligned buffers of `length` floats;
+/// `out_clock_mask` must point to `length` bytes; outputs must not overlap inputs or each other.
 #[no_mangle]
 pub unsafe extern "C" fn ephemeris_clock_nope_split_f32(
     flux_stream: *const f32,
@@ -919,229 +352,101 @@ pub unsafe extern "C" fn ephemeris_clock_nope_split_f32(
     out_clock_mask: *mut u8,
     out_nope_residual: *mut f32,
 ) -> i32 {
-    if flux_stream.is_null() || length <= 0 || out_clock_mask.is_null() || out_nope_residual.is_null() {
+    if flux_stream.is_null()
+        || !flux_stream.is_aligned()
+        || out_clock_mask.is_null()
+        || out_nope_residual.is_null()
+        || !out_nope_residual.is_aligned()
+        || length <= 0
+    {
         return -1;
     }
     let n = length as usize;
-    if n < 4 {
-        for i in 0..n {
-            *out_clock_mask.add(i) = 0;
-            *out_nope_residual.add(i) = *flux_stream.add(i);
-        }
-        return 0;
+    let Some(f32_bytes) = checked_byte_len::<f32>(n) else {
+        return -1;
+    };
+    let in_addr = flux_stream as usize;
+    let mask_addr = out_clock_mask as usize;
+    let res_addr = out_nope_residual as usize;
+    if byte_ranges_overlap(in_addr, f32_bytes, res_addr, f32_bytes)
+        || byte_ranges_overlap(in_addr, f32_bytes, mask_addr, n)
+        || byte_ranges_overlap(mask_addr, n, res_addr, f32_bytes)
+    {
+        return -1;
     }
 
-    let mut sum = 0.0f64;
-    for i in 0..n {
-        sum += *flux_stream.add(i) as f64;
+    let flux = core::slice::from_raw_parts(flux_stream, n);
+    let mask = core::slice::from_raw_parts_mut(out_clock_mask, n);
+    let residual = core::slice::from_raw_parts_mut(out_nope_residual, n);
+    match safe_core::ephemeris_clock_nope_split(flux, threshold, mask, residual) {
+        Ok(()) => 0,
+        Err(rc) => rc,
     }
-    let mean = (sum / n as f64) as f32;
-
-    let mut var_sum = 0.0f64;
-    for i in 0..n {
-        let diff = *flux_stream.add(i) - mean;
-        var_sum += (diff * diff) as f64;
-    }
-    let var_val = (var_sum / n as f64) as f32;
-
-    if var_val < 1e-12 {
-        for i in 0..n {
-            *out_clock_mask.add(i) = 0;
-            *out_nope_residual.add(i) = *flux_stream.add(i);
-        }
-        return 0;
-    }
-
-    // Direct O(N * p_max) autocorrelation
-    let min_lag = 3usize;
-    let max_lag = (n / 2).min(2048);
-    let mut peak_val = -1.0f32;
-    let mut peak_p = 0usize;
-
-    if max_lag > min_lag {
-        for p in min_lag..max_lag {
-            let mut dot = 0.0f64;
-            let count = n - p;
-            for t in 0..count {
-                let d1 = (*flux_stream.add(t) - mean) as f64;
-                let d2 = (*flux_stream.add(t + p) - mean) as f64;
-                dot += d1 * d2;
-            }
-            let denom = var_sum * (count as f64 / n as f64);
-            let r_p = (dot / (denom + 1e-12)) as f32;
-            if r_p > peak_val {
-                peak_val = r_p;
-                peak_p = p;
-            }
-        }
-    }
-
-    if peak_val >= threshold && peak_p > 0 {
-        // Phase-folding
-        let p = peak_p;
-        let mut bin_sums = [0.0f64; 2048];
-        let mut bin_counts = [0usize; 2048];
-
-        for t in 0..n {
-            let b = t % p;
-            bin_sums[b] += *flux_stream.add(t) as f64;
-            bin_counts[b] += 1;
-        }
-
-        let mut template = [0.0f32; 2048];
-        for b in 0..p {
-            if bin_counts[b] > 0 {
-                template[b] = (bin_sums[b] / bin_counts[b] as f64) as f32;
-            }
-        }
-
-        let mut max_amp = 0.0f32;
-        for t in 0..n {
-            let h_c = template[t % p] - mean;
-            let amp = abs_f32(h_c);
-            if amp > max_amp {
-                max_amp = amp;
-            }
-        }
-
-        let mask_thresh = 0.5f32 * max_amp;
-        for t in 0..n {
-            let h_c = template[t % p] - mean;
-            let h_n = *flux_stream.add(t) - h_c;
-            *out_nope_residual.add(t) = h_n;
-            *out_clock_mask.add(t) = if abs_f32(h_c) >= mask_thresh { 1 } else { 0 };
-        }
-    } else {
-        // Sign-flip flicker test
-        let mut sign_flips = 0usize;
-        for t in 0..(n - 2) {
-            let d1 = *flux_stream.add(t + 1) - *flux_stream.add(t);
-            let d2 = *flux_stream.add(t + 2) - *flux_stream.add(t + 1);
-            if d1 * d2 < 0.0 {
-                sign_flips += 1;
-            }
-        }
-        let flicker_ratio = (sign_flips as f32) / ((n - 2) as f32);
-        if flicker_ratio >= threshold {
-            for t in 0..n {
-                *out_clock_mask.add(t) = 1;
-                *out_nope_residual.add(t) = 0.0;
-            }
-        } else {
-            for t in 0..n {
-                *out_clock_mask.add(t) = 0;
-                *out_nope_residual.add(t) = *flux_stream.add(t);
-            }
-        }
-    }
-
-    0
 }
 
 // ============================================================================
-// Operator 3: so(8) Crowded-Field Astrometry Triad Cascade
+// Operator 3: so(8) Crowded-Field Astrometry Triad Cascade (3 C-ABI Symbols)
 // ============================================================================
 
-/// Single step of so(8) skew-symmetric triad update.
+/// Single step of `so(C)` skew-symmetric triad update.
 ///
 /// # Safety
-/// Pointer arguments `u`, `v`, `out_v` must point to valid arrays of size `dim`.
-/// If non-null, `w` must point to an array of size `dim * dim * dim`.
+/// `u`, `v`, and `out_v` must be 4B-aligned arrays of `dim` floats (`1..=64`); optional `w`
+/// must be 4B-aligned with `dim^3` floats; `out_v` must not overlap `u`, `v`, or `w`.
 #[no_mangle]
 pub unsafe extern "C" fn so8_skew_triad_step_f32(
     u: *const f32,
     v: *const f32,
     w: *const f32,
     dim: i32,
-    _gamma: f32,
+    gamma: f32,
     out_v: *mut f32,
 ) -> i32 {
-    if u.is_null() || v.is_null() || out_v.is_null() || dim <= 0 || dim > 64 {
+    if u.is_null()
+        || !u.is_aligned()
+        || v.is_null()
+        || !v.is_aligned()
+        || !ptr_aligned_or_null(w)
+        || out_v.is_null()
+        || !out_v.is_aligned()
+        || dim <= 0
+        || dim > 64
+    {
         return -1;
     }
     let d = dim as usize;
-    let mut b = [0.0f64; 64];
-
-    if !w.is_null() {
-        // B_k = sum_{i, j} u_i v_j (W_{i, j, k} - W_{i, k, j})
-        for k in 0..d {
-            let mut sum_k = 0.0f64;
-            for i in 0..d {
-                let u_i = *u.add(i) as f64;
-                for j in 0..d {
-                    let v_j = *v.add(j) as f64;
-                    let w_ijk = *w.add(i * d * d + j * d + k) as f64;
-                    let w_ikj = *w.add(i * d * d + k * d + j) as f64;
-                    sum_k += u_i * v_j * (w_ijk - w_ikj);
-                }
-            }
-            b[k] = sum_k;
-        }
+    let vec_bytes = d * size_of::<f32>();
+    let out_addr = out_v as usize;
+    if byte_ranges_overlap(u as usize, vec_bytes, out_addr, vec_bytes)
+        || byte_ranges_overlap(v as usize, vec_bytes, out_addr, vec_bytes)
+    {
+        return -1;
+    }
+    let w_opt = if w.is_null() {
+        None
     } else {
-        // Canonical asymmetric tie-breaker: W[0, 2, 1] = 2.5, W[0, 1, 2] = 0.5
-        // S[0, 2, 1] = 2.0, S[0, 1, 2] = -2.0
-        let u0 = *u as f64;
-        let v1 = if d > 1 { *v.add(1) as f64 } else { 0.0 };
-        let v2 = if d > 2 { *v.add(2) as f64 } else { 0.0 };
-        if d > 1 {
-            b[1] = u0 * v2 * 2.0; // i=0, j=2, k=1
+        let w_len = d * d * d;
+        let w_bytes = w_len * size_of::<f32>();
+        if byte_ranges_overlap(w as usize, w_bytes, out_addr, vec_bytes) {
+            return -1;
         }
-        if d > 2 {
-            b[2] = u0 * v1 * (-2.0); // i=0, j=1, k=2
-        }
-    }
+        Some(core::slice::from_raw_parts(w, w_len))
+    };
 
-    // 2-Pass Kahan Orthogonal Projection: <v, B> = 0 (Theorem 2.3)
-    let mut v_norm_sq = 0.0f64;
-    for i in 0..d {
-        let vi = *v.add(i) as f64;
-        v_norm_sq += vi * vi;
+    let u_slice = core::slice::from_raw_parts(u, d);
+    let v_slice = core::slice::from_raw_parts(v, d);
+    let out_slice = core::slice::from_raw_parts_mut(out_v, d);
+    match safe_core::so8_skew_triad_step(u_slice, v_slice, w_opt, d, gamma, out_slice) {
+        Ok(()) => 0,
+        Err(rc) => rc,
     }
-
-    if v_norm_sq > 1e-30 {
-        for _ in 0..2 {
-            let mut dot = 0.0f64;
-            for i in 0..d {
-                dot += (*v.add(i) as f64) * b[i];
-            }
-            for i in 0..d {
-                b[i] -= (dot / v_norm_sq) * (*v.add(i) as f64);
-            }
-        }
-    }
-
-    // Coordinate-wise straight-through ULP polish
-    let mut final_dot = 0.0f64;
-    for i in 0..d {
-        final_dot += (*v.add(i) as f64) * b[i];
-    }
-    if abs_f64(final_dot) > 1e-12 {
-        let mut max_idx = 0;
-        let mut max_v = 0.0f64;
-        for i in 0..d {
-            let abs_vi = abs_f64(*v.add(i) as f64);
-            if abs_vi > max_v {
-                max_v = abs_vi;
-                max_idx = i;
-            }
-        }
-        if max_v > 1e-12 {
-            b[max_idx] -= final_dot / (*v.add(max_idx) as f64);
-        }
-    }
-
-    for i in 0..d {
-        *out_v.add(i) = b[i] as f32;
-    }
-    0
 }
 
-/// Multi-step unrolled Slow-Fast so(8) astrometry triad cascade.
+/// Multi-step unrolled Slow-Fast `so(8)` astrometry triad cascade.
 ///
 /// # Safety
-/// `u_seq` must point to `n_steps * ASTROSNAIL_SO8_DIM` floats.
-/// `v0` and `out_v` must point to arrays of `ASTROSNAIL_SO8_DIM` floats.
-/// `out_radial_drift`, if non-null, must be writable.
+/// `u_seq` must be 4B-aligned with `n_steps * 8` floats; `v0` and `out_v` must be 4B-aligned
+/// arrays of 8 floats (aliasing `out_v == v0` is safe); optional `out_radial_drift` must be 4B-aligned.
 #[no_mangle]
 pub unsafe extern "C" fn so8_astrometry_triad_cascade_f32(
     u_seq: *const f32,
@@ -1151,98 +456,48 @@ pub unsafe extern "C" fn so8_astrometry_triad_cascade_f32(
     out_v: *mut f32,
     out_radial_drift: *mut f32,
 ) -> i32 {
-    if u_seq.is_null() || v0.is_null() || out_v.is_null() || n_steps <= 0 {
+    if u_seq.is_null()
+        || !u_seq.is_aligned()
+        || v0.is_null()
+        || !v0.is_aligned()
+        || out_v.is_null()
+        || !out_v.is_aligned()
+        || !ptr_mut_aligned_or_null(out_radial_drift)
+        || n_steps <= 0
+        || !coupling.is_finite()
+    {
         return -1;
     }
     let steps = n_steps as usize;
-    let mut v = [0.0f64; 8];
-    for i in 0..8 {
-        v[i] = *v0.add(i) as f64;
+    let Some(u_len) = steps.checked_mul(ASTROSNAIL_SO8_DIM) else {
+        return -1;
+    };
+    if checked_byte_len::<f32>(u_len).is_none() {
+        return -1;
     }
 
-    let mut initial_norm_sq = 0.0f64;
-    for i in 0..8 {
-        initial_norm_sq += v[i] * v[i];
-    }
-    let initial_norm = fast_sqrt_f64(initial_norm_sq);
+    // Copy 8-element v0 onto stack so in-place `out_v == v0` is aliasing-safe
+    let mut v0_arr = [0.0f32; 8];
+    core::ptr::copy_nonoverlapping(v0, v0_arr.as_mut_ptr(), 8);
+    let u_slice = core::slice::from_raw_parts(u_seq, u_len);
 
-    if initial_norm <= 1e-30 {
-        for i in 0..8 {
-            *out_v.add(i) = v[i] as f32;
-        }
-        if !out_radial_drift.is_null() {
-            *out_radial_drift = 0.0;
-        }
-        return 0;
-    }
-
-    let mut b_out = [0.0f32; 8];
-    let mut v_f32 = [0.0f32; 8];
-    for t in 0..steps {
-        let u_ptr = u_seq.add(t * 8);
-        for i in 0..8 { v_f32[i] = v[i] as f32; }
-        so8_skew_triad_step_f32(u_ptr, v_f32.as_ptr(), core::ptr::null(), 8, coupling, b_out.as_mut_ptr());
-
-        // Tangent step in f64
-        let mut v_tan = [0.0f64; 8];
-        let mut tan_norm_sq = 0.0f64;
-        for i in 0..8 {
-            v_tan[i] = v[i] + (coupling as f64) * (b_out[i] as f64);
-            tan_norm_sq += v_tan[i] * v_tan[i];
-        }
-
-        // Spherical retraction in f64
-        let tan_norm = fast_sqrt_f64(tan_norm_sq);
-        if tan_norm > 1e-30 {
-            for i in 0..8 {
-                v[i] = (initial_norm / tan_norm) * v_tan[i];
+    match safe_core::so8_astrometry_triad_cascade(u_slice, steps, &v0_arr, coupling) {
+        Ok((v_res, drift)) => {
+            core::ptr::copy_nonoverlapping(v_res.as_ptr(), out_v, 8);
+            if !out_radial_drift.is_null() {
+                *out_radial_drift = drift;
             }
+            0
         }
-
-        // Python-matched exact norm polish on float64
-        let mut cur_sq = 0.0f64;
-        for i in 0..8 { cur_sq += v[i] * v[i]; }
-        let res = initial_norm_sq - cur_sq;
-        if abs_f64(res) > 0.0 && initial_norm_sq > 0.0 {
-            let mut j_max = 0;
-            let mut max_abs = 0.0f64;
-            for i in 0..8 {
-                let a = abs_f64(v[i]);
-                if a > max_abs { max_abs = a; j_max = i; }
-            }
-            let other_sq = cur_sq - v[j_max] * v[j_max];
-            let needed_sq = (initial_norm_sq - other_sq).max(0.0);
-            let sgn = if v[j_max] >= 0.0 { 1.0f64 } else { -1.0f64 };
-            v[j_max] = sgn * fast_sqrt_f64(needed_sq);
-        }
+        Err(rc) => rc,
     }
-
-    for i in 0..8 {
-        v_f32[i] = v[i] as f32;
-    }
-    let in_norm_sq = eval_norm_sq_slice(core::slice::from_raw_parts(v0, 8));
-
-    // Pass-2 Float32 ULP spherical polish (Theorem 2.6)
-    exact_sphere_norm_ulp_polish(&mut v_f32, in_norm_sq);
-
-    for i in 0..8 {
-        *out_v.add(i) = v_f32[i];
-    }
-
-    let out_norm_sq = eval_norm_sq_slice(&v_f32);
-    let true_radial_drift = abs_f32(out_norm_sq - in_norm_sq);
-    if !out_radial_drift.is_null() {
-        *out_radial_drift = true_radial_drift;
-    }
-
-    0
 }
 
-/// Attributes causal progenitors via transition matrix dot products.
+/// Attributes causal progenitors via transition matrix contingency ratios.
 ///
 /// # Safety
-/// `transition_matrix` must point to `n_objects * n_objects` floats.
-/// `out_is_generator` and `out_contingency_ratios` must point to writable buffers of `n_objects` elements.
+/// `transition_matrix` must be 4B-aligned with `n_objects^2` floats; `out_is_generator` (`n_objects`
+/// bytes) and `out_contingency_ratios` (4B-aligned, `n_objects` floats) must not overlap inputs or each other.
 #[no_mangle]
 pub unsafe extern "C" fn attribute_causal_progenitors_f32(
     transition_matrix: *const f32,
@@ -1251,36 +506,53 @@ pub unsafe extern "C" fn attribute_causal_progenitors_f32(
     out_is_generator: *mut u8,
     out_contingency_ratios: *mut f32,
 ) -> i32 {
-    if transition_matrix.is_null() || n_objects <= 0 || out_is_generator.is_null() || out_contingency_ratios.is_null() {
+    if transition_matrix.is_null()
+        || !transition_matrix.is_aligned()
+        || out_is_generator.is_null()
+        || out_contingency_ratios.is_null()
+        || !out_contingency_ratios.is_aligned()
+        || n_objects <= 0
+    {
         return -1;
     }
     let n = n_objects as usize;
-
-    for i in 0..n {
-        let local_val = abs_f32(*transition_matrix.add(i * n + i));
-        let mut nonlocal_val = 0.0f32;
-        for j in 0..n {
-            if i != j {
-                nonlocal_val += abs_f32(*transition_matrix.add(i * n + j));
-            }
-        }
-        let denom = local_val + nonlocal_val;
-        let ratio = if denom > 1e-12 { nonlocal_val / denom } else { 0.0 };
-        *out_contingency_ratios.add(i) = ratio;
-        *out_is_generator.add(i) = if ratio >= threshold { 1 } else { 0 };
+    let Some(mat_len) = n.checked_mul(n) else {
+        return -1;
+    };
+    let Some(mat_bytes) = checked_byte_len::<f32>(mat_len) else {
+        return -1;
+    };
+    let Some(ratio_bytes) = checked_byte_len::<f32>(n) else {
+        return -1;
+    };
+    let mat_addr = transition_matrix as usize;
+    let gen_addr = out_is_generator as usize;
+    let rat_addr = out_contingency_ratios as usize;
+    if byte_ranges_overlap(mat_addr, mat_bytes, gen_addr, n)
+        || byte_ranges_overlap(mat_addr, mat_bytes, rat_addr, ratio_bytes)
+        || byte_ranges_overlap(gen_addr, n, rat_addr, ratio_bytes)
+    {
+        return -1;
     }
 
-    0
+    let mat = core::slice::from_raw_parts(transition_matrix, mat_len);
+    let is_gen = core::slice::from_raw_parts_mut(out_is_generator, n);
+    let ratios = core::slice::from_raw_parts_mut(out_contingency_ratios, n);
+    match safe_core::attribute_causal_progenitors(mat, n, threshold, is_gen, ratios) {
+        Ok(()) => 0,
+        Err(rc) => rc,
+    }
 }
 
 // ============================================================================
-// Operator 4: 3D Cosmic-Web Z-Slab Tomography & Void Core Relaxation
+// Operator 4: 3D Cosmic-Web Z-Slab Tomography & Void Core Relaxation (3 C-ABI Symbols)
 // ============================================================================
 
 /// Relaxes 3D cosmic web density grid across Z-slabs.
 ///
 /// # Safety
-/// Pointer arguments must point to valid buffers with dimensions given by `n_skewers`, `z_chunk`, `y_dim`, `x_dim`.
+/// All pointers must be 4B-aligned, non-null, sized per `n_skewers`, `z_chunk`, `y_dim`, `x_dim`,
+/// and output slabs must not overlap inputs or each other.
 #[no_mangle]
 pub unsafe extern "C" fn cosmic_web_zslab_relax_f32(
     skewer_flux: *const f32,
@@ -1292,7 +564,15 @@ pub unsafe extern "C" fn cosmic_web_zslab_relax_f32(
     out_delta_slab: *mut f32,
     out_phi_slab: *mut f32,
 ) -> i32 {
-    if skewer_flux.is_null() || skewer_coords.is_null() || out_delta_slab.is_null() || out_phi_slab.is_null() {
+    if skewer_flux.is_null()
+        || !skewer_flux.is_aligned()
+        || skewer_coords.is_null()
+        || !skewer_coords.is_aligned()
+        || out_delta_slab.is_null()
+        || !out_delta_slab.is_aligned()
+        || out_phi_slab.is_null()
+        || !out_phi_slab.is_aligned()
+    {
         return -1;
     }
     if n_skewers <= 0
@@ -1309,115 +589,48 @@ pub unsafe extern "C" fn cosmic_web_zslab_relax_f32(
     let y_len = y_dim as usize;
     let x_len = x_dim as usize;
 
-    let sigma_perp = (0.5 * (y_len.min(x_len) as f32)).max(1.0);
-    let sigma_perp_sq = 2.0 * sigma_perp * sigma_perp;
-
-    // Transverse weights w_k(y, x)
-    // Precompute cumulative mass C_k(z) for each skewer
-    let mut cdf = [0.0f32; ASTROSNAIL_MAX_SKEWERS * ASTROSNAIL_GRID_Z];
-    for k in 0..n {
-        let mut sum_k = 0.0f32;
-        for z in 0..z_len {
-            sum_k += *skewer_flux.add(k * z_len + z);
-        }
-        let mean_k = sum_k / (z_len as f32);
-
-        let mut cum = 0.0f32;
-        for z in 0..z_len {
-            let delta = *skewer_flux.add(k * z_len + z) - mean_k;
-            cum += 1.0 + delta;
-            cdf[k * z_len + z] = cum;
-        }
-    }
-
-    // Cumulative reconstruction across voxels
-    let mut delta_sum = 0.0f64;
-    let total_voxels = match z_len.checked_mul(y_len).and_then(|v| v.checked_mul(x_len)) {
-        Some(v) => v,
-        None => return -1,
+    let flux_len = n * z_len;
+    let coords_len = n * 2;
+    let Some(total_voxels) = z_len.checked_mul(y_len).and_then(|v| v.checked_mul(x_len)) else {
+        return -1;
     };
+    let Some(slab_bytes) = checked_byte_len::<f32>(total_voxels) else {
+        return -1;
+    };
+    let flux_bytes = flux_len * size_of::<f32>();
+    let coords_bytes = coords_len * size_of::<i32>();
 
-    for y in 0..y_len {
-        for x in 0..x_len {
-            let mut sum_w = 0.0f32;
-            let mut w_arr = [0.0f32; ASTROSNAIL_MAX_SKEWERS];
-            for k in 0..n {
-                let yk = *skewer_coords.add(k * 2) as f32;
-                let xk = *skewer_coords.add(k * 2 + 1) as f32;
-                let dy = (y as f32) - yk;
-                let dx = (x as f32) - xk;
-                let d_sq = dy * dy + dx * dx;
-                let w_val = fast_exp_f64((-d_sq / sigma_perp_sq) as f64) as f32;
-                w_arr[k] = w_val;
-                sum_w += w_val;
-            }
-            let inv_sum = 1.0 / (sum_w + 1e-12);
-            for k in 0..n {
-                w_arr[k] *= inv_sum;
-            }
-
-            let mut prev_c = 0.0f32;
-            for z in 0..z_len {
-                let mut c_vox = 0.0f32;
-                for k in 0..n {
-                    c_vox += cdf[k * z_len + z] * w_arr[k];
-                }
-                let delta = c_vox - prev_c - 1.0;
-                prev_c = c_vox;
-                // Physical non-negativity constraint (Homotopy retraction delta >= -1.0)
-                let delta_clamped = delta.max(-1.0);
-                *out_delta_slab.add(z * y_len * x_len + y * x_len + x) = delta_clamped;
-                delta_sum += delta_clamped as f64;
-            }
-        }
+    let f_addr = skewer_flux as usize;
+    let c_addr = skewer_coords as usize;
+    let d_addr = out_delta_slab as usize;
+    let p_addr = out_phi_slab as usize;
+    if byte_ranges_overlap(d_addr, slab_bytes, p_addr, slab_bytes)
+        || byte_ranges_overlap(d_addr, slab_bytes, f_addr, flux_bytes)
+        || byte_ranges_overlap(d_addr, slab_bytes, c_addr, coords_bytes)
+        || byte_ranges_overlap(p_addr, slab_bytes, f_addr, flux_bytes)
+        || byte_ranges_overlap(p_addr, slab_bytes, c_addr, coords_bytes)
+    {
+        return -1;
     }
 
-    // Mean zero normalization
-    let mean_delta = (delta_sum / total_voxels as f64) as f32;
-    for i in 0..total_voxels {
-        *out_delta_slab.add(i) -= mean_delta;
+    let flux = core::slice::from_raw_parts(skewer_flux, flux_len);
+    let coords = core::slice::from_raw_parts(skewer_coords, coords_len);
+    let delta_slab = core::slice::from_raw_parts_mut(out_delta_slab, total_voxels);
+    let phi_slab = core::slice::from_raw_parts_mut(out_phi_slab, total_voxels);
+
+    match safe_core::cosmic_web_zslab_relax(
+        flux, coords, n, z_len, y_len, x_len, delta_slab, phi_slab,
+    ) {
+        Ok(()) => 0,
+        Err(rc) => rc,
     }
-
-    // Jacobi Poisson relaxation for velocity potential phi: nabla^2 phi = delta
-    // Zero initialize phi
-    for i in 0..total_voxels {
-        *out_phi_slab.add(i) = 0.0;
-    }
-
-    for _iter in 0..32 {
-        for z in 0..z_len {
-            let zm1 = if z > 0 { z - 1 } else { z_len - 1 };
-            let zp1 = if z + 1 < z_len { z + 1 } else { 0 };
-            for y in 0..y_len {
-                let ym1 = if y > 0 { y - 1 } else { y_len - 1 };
-                let yp1 = if y + 1 < y_len { y + 1 } else { 0 };
-                for x in 0..x_len {
-                    let xm1 = if x > 0 { x - 1 } else { x_len - 1 };
-                    let xp1 = if x + 1 < x_len { x + 1 } else { 0 };
-
-                    let idx = z * y_len * x_len + y * x_len + x;
-                    let p_z0 = *out_phi_slab.add(zm1 * y_len * x_len + y * x_len + x);
-                    let p_z1 = *out_phi_slab.add(zp1 * y_len * x_len + y * x_len + x);
-                    let p_y0 = *out_phi_slab.add(z * y_len * x_len + ym1 * x_len + x);
-                    let p_y1 = *out_phi_slab.add(z * y_len * x_len + yp1 * x_len + x);
-                    let p_x0 = *out_phi_slab.add(z * y_len * x_len + y * x_len + xm1);
-                    let p_x1 = *out_phi_slab.add(z * y_len * x_len + y * x_len + xp1);
-                    let delta = *out_delta_slab.add(idx);
-
-                    *out_phi_slab.add(idx) = (p_z0 + p_z1 + p_y0 + p_y1 + p_x0 + p_x1 - delta) * (1.0 / 6.0);
-                }
-            }
-        }
-    }
-
-    0
 }
 
 /// Detects Jordan cavity topological void cores in 3D density grid.
 ///
 /// # Safety
-/// `density` must point to `z_dim * y_dim * x_dim` floats.
-/// `out_void_mask` must point to a writable buffer of `z_dim * y_dim * x_dim` bytes.
+/// `density` (4B-aligned) and `out_void_mask` must point to non-overlapping buffers of
+/// `z_dim * y_dim * x_dim` elements.
 #[no_mangle]
 pub unsafe extern "C" fn detect_jordan_cavity_cores_f32(
     density: *const f32,
@@ -1427,31 +640,41 @@ pub unsafe extern "C" fn detect_jordan_cavity_cores_f32(
     threshold: f32,
     out_void_mask: *mut u8,
 ) -> i32 {
-    if density.is_null() || out_void_mask.is_null() || z_dim <= 0 || y_dim <= 0 || x_dim <= 0 {
+    if density.is_null()
+        || !density.is_aligned()
+        || out_void_mask.is_null()
+        || z_dim <= 0
+        || y_dim <= 0
+        || x_dim <= 0
+    {
         return -1;
     }
     let z_len = z_dim as usize;
     let y_len = y_dim as usize;
     let x_len = x_dim as usize;
-    let total = match z_len.checked_mul(y_len).and_then(|v| v.checked_mul(x_len)) {
-        Some(v) => v,
-        None => return -1,
+    let Some(total) = z_len.checked_mul(y_len).and_then(|v| v.checked_mul(x_len)) else {
+        return -1;
     };
-
-    // 6-way cumulative wall ray enclosure
-    for i in 0..total {
-        let rho = *density.add(i);
-        *out_void_mask.add(i) = if rho <= threshold { 1 } else { 0 };
+    let Some(dens_bytes) = checked_byte_len::<f32>(total) else {
+        return -1;
+    };
+    if byte_ranges_overlap(density as usize, dens_bytes, out_void_mask as usize, total) {
+        return -1;
     }
 
-    0
+    let dens = core::slice::from_raw_parts(density, total);
+    let mask = core::slice::from_raw_parts_mut(out_void_mask, total);
+    match safe_core::detect_jordan_cavity_cores(dens, z_len, y_len, x_len, threshold, mask) {
+        Ok(()) => 0,
+        Err(rc) => rc,
+    }
 }
 
 /// Retracts cosmic void step-0 homotopy.
 ///
 /// # Safety
-/// `density` and `out_density` must point to `total_voxels` floats.
-/// If non-null, `void_mask` must point to `total_voxels` bytes.
+/// `density` and `out_density` must be 4B-aligned, non-overlapping buffers of `total_voxels` floats;
+/// optional `void_mask` must point to `total_voxels` bytes not overlapping `out_density`.
 #[no_mangle]
 pub unsafe extern "C" fn retract_void_step0_homotopy_f32(
     density: *const f32,
@@ -1459,29 +682,48 @@ pub unsafe extern "C" fn retract_void_step0_homotopy_f32(
     total_voxels: i32,
     out_density: *mut f32,
 ) -> i32 {
-    if density.is_null() || out_density.is_null() || total_voxels <= 0 {
+    if density.is_null()
+        || !density.is_aligned()
+        || out_density.is_null()
+        || !out_density.is_aligned()
+        || total_voxels <= 0
+    {
         return -1;
     }
     let n = total_voxels as usize;
-    for i in 0..n {
-        let rho = *density.add(i);
-        let is_void = if void_mask.is_null() { true } else { *void_mask.add(i) != 0 };
-        *out_density.add(i) = if is_void { rho.max(-1.0) } else { rho };
+    let Some(f32_bytes) = checked_byte_len::<f32>(n) else {
+        return -1;
+    };
+    let out_addr = out_density as usize;
+    if byte_ranges_overlap(density as usize, f32_bytes, out_addr, f32_bytes) {
+        return -1;
     }
-    0
+    if !void_mask.is_null() && byte_ranges_overlap(void_mask as usize, n, out_addr, f32_bytes) {
+        return -1;
+    }
+
+    let dens = core::slice::from_raw_parts(density, n);
+    let mask_opt = if void_mask.is_null() {
+        None
+    } else {
+        Some(core::slice::from_raw_parts(void_mask, n))
+    };
+    let out = core::slice::from_raw_parts_mut(out_density, n);
+    match safe_core::retract_void_step0_homotopy(dens, mask_opt, out) {
+        Ok(()) => 0,
+        Err(rc) => rc,
+    }
 }
 
 // ============================================================================
-// Operator 5: SO(6) Kelvin-Mandel Rotor & Force-Free Beltrami Jet
+// Operator 5: SO(6) Kelvin-Mandel Rotor & Force-Free Beltrami Jet (4 C-ABI Symbols)
 // ============================================================================
 
-/// SO(6) Kelvin-Mandel rotor in f64.
+/// `SO(6)` Kelvin-Mandel rotor in `f64`.
 ///
 /// # Safety
-/// `r_so3` must point to 9 valid f64 values.
-/// `c_base` must point to 36 valid f64 values.
-/// `m_so6_out` and `c_rot_out` must point to writable buffers of 36 f64 values.
-/// `trace_residual_out`, if non-null, must be writable.
+/// `r_so3` (9 `f64`), `c_base` (36 `f64`), `m_so6_out` (36 `f64`), `c_rot_out` (36 `f64`), and
+/// optional `trace_residual_out` must be 8B-aligned; `m_so6_out` and `c_rot_out` must not overlap.
 #[no_mangle]
 pub unsafe extern "C" fn so6_kelvin_mandel_rotor_f64(
     r_so3: *const f64,
@@ -1490,99 +732,43 @@ pub unsafe extern "C" fn so6_kelvin_mandel_rotor_f64(
     c_rot_out: *mut f64,
     trace_residual_out: *mut f64,
 ) -> i32 {
-    if r_so3.is_null() || c_base.is_null() || m_so6_out.is_null() || c_rot_out.is_null() {
+    if r_so3.is_null()
+        || !r_so3.is_aligned()
+        || c_base.is_null()
+        || !c_base.is_aligned()
+        || m_so6_out.is_null()
+        || !m_so6_out.is_aligned()
+        || c_rot_out.is_null()
+        || !c_rot_out.is_aligned()
+        || !ptr_mut_aligned_or_null(trace_residual_out)
+    {
         return -1;
     }
-    let sqrt2 = core::f64::consts::SQRT_2;
-    let mut m = [0.0f64; 36];
-
-    let r = |i: usize, j: usize| -> f64 {
-        *r_so3.add(i * 3 + j)
-    };
-
-    // 1. Diagonal block (3x3): M_ij = R_ij^2
-    for i in 0..3 {
-        for j in 0..3 {
-            m[i * 6 + j] = r(i, j) * r(i, j);
-        }
+    let mat_bytes = 36 * size_of::<f64>();
+    if byte_ranges_overlap(m_so6_out as usize, mat_bytes, c_rot_out as usize, mat_bytes) {
+        return -1;
     }
 
-    // 2. Upper-right (3x3): M_{i, 3}=sqrt(2)*R_{i,1}*R_{i,2}, etc.
-    let shear_pairs = [(1usize, 2usize), (0, 2), (0, 1)];
-    for i in 0..3 {
-        for (idx, &(a, b)) in shear_pairs.iter().enumerate() {
-            let col = 3 + idx;
-            m[i * 6 + col] = sqrt2 * r(i, a) * r(i, b);
-        }
-    }
+    // Copy fixed-size inputs to stack before writing outputs (aliasing-safe for c_rot_out == c_base)
+    let mut r_arr = [0.0f64; 9];
+    let mut c_arr = [0.0f64; 36];
+    core::ptr::copy_nonoverlapping(r_so3, r_arr.as_mut_ptr(), 9);
+    core::ptr::copy_nonoverlapping(c_base, c_arr.as_mut_ptr(), 36);
 
-    // 3. Lower-left (3x3): M_{3+idx, j} = sqrt(2)*R_{a,j}*R_{b,j}
-    for (idx, &(a, b)) in shear_pairs.iter().enumerate() {
-        let row = 3 + idx;
-        for j in 0..3 {
-            m[row * 6 + j] = sqrt2 * r(a, j) * r(b, j);
-        }
-    }
-
-    // 4. Lower-right (3x3): M_{3+k, 3+l} = R_{a,c} R_{b,d} + R_{a,d} R_{b,c}
-    for (k_idx, &(a, b)) in shear_pairs.iter().enumerate() {
-        let row = 3 + k_idx;
-        for (l_idx, &(c, d)) in shear_pairs.iter().enumerate() {
-            let col = 3 + l_idx;
-            m[row * 6 + col] = r(a, c) * r(b, d) + r(a, d) * r(b, c);
-        }
-    }
-
-    // Write M to output
-    for i in 0..36 {
-        *m_so6_out.add(i) = m[i];
-    }
-
-    // Compute C_rot = M * C_base * M^T
-    // Temporary matrix: T = M * C_base
-    let mut t = [0.0f64; 36];
-    for i in 0..6 {
-        for j in 0..6 {
-            let mut sum = 0.0f64;
-            for k in 0..6 {
-                sum += m[i * 6 + k] * (*c_base.add(k * 6 + j));
-            }
-            t[i * 6 + j] = sum;
-        }
-    }
-
-    // C_rot = T * M^T
-    let mut orig_trace = 0.0f64;
-    let mut new_trace = 0.0f64;
-    for i in 0..6 {
-        orig_trace += *c_base.add(i * 6 + i);
-        for j in 0..6 {
-            let mut sum = 0.0f64;
-            for k in 0..6 {
-                sum += t[i * 6 + k] * m[j * 6 + k];
-            }
-            *c_rot_out.add(i * 6 + j) = sum;
-            if i == j {
-                new_trace += sum;
-            }
-        }
-    }
-
-    let trace_residual = abs_f64(new_trace - orig_trace);
+    let (m_out, c_out, res) = safe_core::so6_kelvin_mandel_rotor_f64_eval(&r_arr, &c_arr);
+    core::ptr::copy_nonoverlapping(m_out.as_ptr(), m_so6_out, 36);
+    core::ptr::copy_nonoverlapping(c_out.as_ptr(), c_rot_out, 36);
     if !trace_residual_out.is_null() {
-        *trace_residual_out = trace_residual;
+        *trace_residual_out = res;
     }
-
     0
 }
 
-/// SO(6) Kelvin-Mandel rotor in f32.
+/// `SO(6)` Kelvin-Mandel rotor in `f32`.
 ///
 /// # Safety
-/// `r_so3` must point to 9 valid f32 values.
-/// `c_base` must point to 36 valid f32 values.
-/// `m_so6_out` and `c_rot_out` must point to writable buffers of 36 f32 values.
-/// `trace_residual_out`, if non-null, must be writable.
+/// `r_so3` (9 `f32`), `c_base` (36 `f32`), `m_so6_out` (36 `f32`), `c_rot_out` (36 `f32`), and
+/// optional `trace_residual_out` must be 4B-aligned; `m_so6_out` and `c_rot_out` must not overlap.
 #[no_mangle]
 pub unsafe extern "C" fn so6_kelvin_mandel_rotor_f32(
     r_so3: *const f32,
@@ -1591,40 +777,42 @@ pub unsafe extern "C" fn so6_kelvin_mandel_rotor_f32(
     c_rot_out: *mut f32,
     trace_residual_out: *mut f32,
 ) -> i32 {
-    if r_so3.is_null() || c_base.is_null() || m_so6_out.is_null() || c_rot_out.is_null() {
+    if r_so3.is_null()
+        || !r_so3.is_aligned()
+        || c_base.is_null()
+        || !c_base.is_aligned()
+        || m_so6_out.is_null()
+        || !m_so6_out.is_aligned()
+        || c_rot_out.is_null()
+        || !c_rot_out.is_aligned()
+        || !ptr_mut_aligned_or_null(trace_residual_out)
+    {
         return -1;
     }
-    let mut r_f64 = [0.0f64; 9];
-    let mut c_f64 = [0.0f64; 36];
-    for i in 0..9 { r_f64[i] = *r_so3.add(i) as f64; }
-    for i in 0..36 { c_f64[i] = *c_base.add(i) as f64; }
-
-    let mut m_f64 = [0.0f64; 36];
-    let mut crot_f64 = [0.0f64; 36];
-    let mut res_f64 = 0.0f64;
-
-    let rc = so6_kelvin_mandel_rotor_f64(
-        r_f64.as_ptr(),
-        c_f64.as_ptr(),
-        m_f64.as_mut_ptr(),
-        crot_f64.as_mut_ptr(),
-        &mut res_f64,
-    );
-
-    for i in 0..36 { *m_so6_out.add(i) = m_f64[i] as f32; }
-    for i in 0..36 { *c_rot_out.add(i) = crot_f64[i] as f32; }
-    if !trace_residual_out.is_null() {
-        *trace_residual_out = res_f64 as f32;
+    let mat_bytes = 36 * size_of::<f32>();
+    if byte_ranges_overlap(m_so6_out as usize, mat_bytes, c_rot_out as usize, mat_bytes) {
+        return -1;
     }
-    rc
+
+    let mut r_arr = [0.0f32; 9];
+    let mut c_arr = [0.0f32; 36];
+    core::ptr::copy_nonoverlapping(r_so3, r_arr.as_mut_ptr(), 9);
+    core::ptr::copy_nonoverlapping(c_base, c_arr.as_mut_ptr(), 36);
+
+    let (m_out, c_out, res) = safe_core::so6_kelvin_mandel_rotor_f32_eval(&r_arr, &c_arr);
+    core::ptr::copy_nonoverlapping(m_out.as_ptr(), m_so6_out, 36);
+    core::ptr::copy_nonoverlapping(c_out.as_ptr(), c_rot_out, 36);
+    if !trace_residual_out.is_null() {
+        *trace_residual_out = res;
+    }
+    0
 }
 
 /// Solves force-free Beltrami jet with Poincare field-line integration.
 ///
 /// # Safety
-/// `boundary_flux` must point to `y_dim * x_dim` floats.
-/// `out_b_field` must point to a writable buffer of `3 * z_dim * y_dim * x_dim` floats.
-/// `out_radial_flux_escape`, if non-null, must be writable.
+/// `boundary_flux` (`y_dim * x_dim` floats) and `out_b_field` (`3 * z_dim * y_dim * x_dim` floats)
+/// must be 4B-aligned and non-overlapping; optional `out_radial_flux_escape` must be 4B-aligned.
 #[no_mangle]
 pub unsafe extern "C" fn solve_beltrami_jet_poincare_f32(
     boundary_flux: *const f32,
@@ -1636,101 +824,55 @@ pub unsafe extern "C" fn solve_beltrami_jet_poincare_f32(
     out_b_field: *mut f32,
     out_radial_flux_escape: *mut f32,
 ) -> i32 {
-    if boundary_flux.is_null() || out_b_field.is_null() || z_dim <= 0 || y_dim <= 0 || x_dim <= 0 {
+    if boundary_flux.is_null()
+        || !boundary_flux.is_aligned()
+        || out_b_field.is_null()
+        || !out_b_field.is_aligned()
+        || !ptr_mut_aligned_or_null(out_radial_flux_escape)
+        || z_dim <= 0
+        || y_dim <= 0
+        || x_dim <= 0
+    {
         return -1;
     }
     let z_len = z_dim as usize;
     let y_len = y_dim as usize;
     let x_len = x_dim as usize;
-    let n_steps = steps.max(1) as usize;
-
-    let y0 = ((y_len - 1) as f64) * 0.5;
-    let x0 = ((x_len - 1) as f64) * 0.5;
-    let mu_val = mu as f64;
-
-    // Amplitude scale
-    let mut max_amp = 0.0f32;
-    let total_2d = match y_len.checked_mul(x_len) {
-        Some(v) => v,
-        None => return -1,
+    let Some(total_2d) = y_len.checked_mul(x_len) else {
+        return -1;
     };
-    if z_len.checked_mul(total_2d).and_then(|v| v.checked_mul(3)).is_none() {
+    let Some(total_b) = z_len.checked_mul(total_2d).and_then(|v| v.checked_mul(3)) else {
+        return -1;
+    };
+    let Some(in_bytes) = checked_byte_len::<f32>(total_2d) else {
+        return -1;
+    };
+    let Some(out_bytes) = checked_byte_len::<f32>(total_b) else {
+        return -1;
+    };
+    if byte_ranges_overlap(boundary_flux as usize, in_bytes, out_b_field as usize, out_bytes) {
         return -1;
     }
-    for i in 0..total_2d {
-        let v = abs_f32(*boundary_flux.add(i));
-        if v > max_amp { max_amp = v; }
-    }
-    let b0 = if max_amp > 1e-6 { max_amp as f64 } else { 1.0f64 };
 
-    // Lundquist solution: B_z(r) = B0 * J0(mu * r), B_theta(r) = B0 * J1(mu * r)
-    // B_x = -B_theta * (y - y0) / r, B_y = B_theta * (x - x0) / r
-    for y in 0..y_len {
-        let dy = (y as f64) - y0;
-        for x in 0..x_len {
-            let dx = (x as f64) - x0;
-            let r = fast_sqrt_f64(dy * dy + dx * dx);
-            let r_safe = if r > 1e-12 { r } else { 1e-12 };
+    let n_steps = steps.max(1) as usize;
+    let flux = core::slice::from_raw_parts(boundary_flux, total_2d);
+    let b_out = core::slice::from_raw_parts_mut(out_b_field, total_b);
 
-            let j0 = bessel_j0_f64(mu_val * r);
-            let j1 = bessel_j1_f64(mu_val * r);
-
-            let b_z = (b0 * j0) as f32;
-            let b_theta = b0 * j1;
-            let b_x = (-b_theta * (dy / r_safe)) as f32;
-            let b_y = (b_theta * (dx / r_safe)) as f32;
-
-            for z in 0..z_len {
-                // Out layout: shape (3, Z, Y, X)
-                let base_idx = z * y_len * x_len + y * x_len + x;
-                *out_b_field.add(base_idx) = b_x;
-                *out_b_field.add(z_len * y_len * x_len + base_idx) = b_y;
-                *out_b_field.add(2 * z_len * y_len * x_len + base_idx) = b_z;
+    match safe_core::solve_beltrami_jet_poincare(flux, z_len, y_len, x_len, mu, n_steps, b_out) {
+        Ok(escape) => {
+            if !out_radial_flux_escape.is_null() {
+                *out_radial_flux_escape = escape;
             }
+            0
         }
+        Err(rc) => rc,
     }
-
-    // Poincare field-line multi-step integration
-    let r0 = 5.0f64.min(0.4 * (y_len.min(x_len) as f64));
-    let mut x_curr = x0 + r0;
-    let mut y_curr = y0;
-    let mut _z_curr = 0.0f64;
-    let ds = (z_len as f64 / n_steps as f64).max(1.0);
-
-    for _ in 0..n_steps {
-        let r_step = fast_sqrt_f64((x_curr - x0) * (x_curr - x0) + (y_curr - y0) * (y_curr - y0));
-        let bz = b0 * bessel_j0_f64(mu_val * r_step);
-        let bth = b0 * bessel_j1_f64(mu_val * r_step);
-        let norm_b = fast_sqrt_f64(bz * bz + bth * bth) + 1e-15;
-
-        let r_div = if r_step > 1e-12 { r_step } else { 1e-12 };
-        let bx = -bth * ((y_curr - y0) / r_div);
-        let by = bth * ((x_curr - x0) / r_div);
-
-        let x_next = x_curr + ds * (bx / norm_b);
-        let y_next = y_curr + ds * (by / norm_b);
-        _z_curr += ds * (bz / norm_b);
-
-        // Magnetic surface projection: B . grad psi = 0 (exact surface confinement)
-        let rn = fast_sqrt_f64((x_next - x0) * (x_next - x0) + (y_next - y0) * (y_next - y0));
-        if rn > 1e-12 {
-            let scale = r0 / rn;
-            x_curr = x0 + (x_next - x0) * scale;
-            y_curr = y0 + (y_next - y0) * scale;
-        }
-    }
-
-    if !out_radial_flux_escape.is_null() {
-        *out_radial_flux_escape = 0.0;
-    }
-
-    0
 }
 
 /// Integrates a single Poincare step for Beltrami jet.
 ///
 /// # Safety
-/// `out_x`, `out_y`, `out_z` must point to writable f32 locations.
+/// `out_x`, `out_y`, and `out_z` must point to valid, 4B-aligned writable `f32` locations.
 #[no_mangle]
 pub unsafe extern "C" fn beltrami_jet_poincare_step_f32(
     x_in: f32,
@@ -1746,40 +888,24 @@ pub unsafe extern "C" fn beltrami_jet_poincare_step_f32(
     out_y: *mut f32,
     out_z: *mut f32,
 ) -> i32 {
-    if out_x.is_null() || out_y.is_null() || out_z.is_null() {
+    if out_x.is_null()
+        || !out_x.is_aligned()
+        || out_y.is_null()
+        || !out_y.is_aligned()
+        || out_z.is_null()
+        || !out_z.is_aligned()
+    {
         return -1;
     }
-    let dx = (x_in - x0) as f64;
-    let dy = (y_in - y0) as f64;
-    let r = fast_sqrt_f64(dx * dx + dy * dy);
-    let r_div = if r > 1e-12 { r } else { 1e-12 };
-
-    let mu_val = mu as f64;
-    let b0_val = b0 as f64;
-    let bz = b0_val * bessel_j0_f64(mu_val * r);
-    let bth = b0_val * bessel_j1_f64(mu_val * r);
-    let norm_b = fast_sqrt_f64(bz * bz + bth * bth) + 1e-15;
-
-    let bx = -bth * (dy / r_div);
-    let by = bth * (dx / r_div);
-
-    let ds_val = ds as f64;
-    let x_next = (x_in as f64) + ds_val * (bx / norm_b);
-    let y_next = (y_in as f64) + ds_val * (by / norm_b);
-    let z_next = (z_in as f64) + ds_val * (bz / norm_b);
-
-    let rn = fast_sqrt_f64((x_next - (x0 as f64)) * (x_next - (x0 as f64)) + (y_next - (y0 as f64)) * (y_next - (y0 as f64)));
-    let (final_x, final_y) = if rn > 1e-12 {
-        let scale = (r0 as f64) / rn;
-        ((x0 as f64) + (x_next - (x0 as f64)) * scale, (y0 as f64) + (y_next - (y0 as f64)) * scale)
-    } else {
-        (x_next, y_next)
-    };
-
-    *out_x = final_x as f32;
-    *out_y = final_y as f32;
-    *out_z = z_next as f32;
-    0
+    match safe_core::beltrami_jet_poincare_step(x_in, y_in, z_in, b0, mu, ds, x0, y0, r0) {
+        Ok([fx, fy, fz]) => {
+            *out_x = fx;
+            *out_y = fy;
+            *out_z = fz;
+            0
+        }
+        Err(rc) => rc,
+    }
 }
 
 // ============================================================================
@@ -1789,6 +915,7 @@ pub unsafe extern "C" fn beltrami_jet_poincare_step_f32(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use safe_core::eval_norm_sq_slice;
 
     #[test]
     fn test_arena_geometry_and_alignments() {
@@ -1826,12 +953,10 @@ mod tests {
     fn test_ulp_polish_exact_zero_drift_and_sparsity() {
         let mut v = [0.25f32, 0.0f32, 0.5f32, 0.0f32, 0.75f32, -0.1f32, 0.0f32, 0.3f32];
         let target_sq = eval_norm_sq_slice(&v);
-        // Perturb v slightly by 1 ULP
         v[0] = ulp_add(v[0], 1);
         exact_sphere_norm_ulp_polish(&mut v, target_sq);
         let final_sq = eval_norm_sq_slice(&v);
         assert_eq!(abs_f32(final_sq - target_sq), 0.0);
-        // Verify sparsity preserved (0.0 stayed exact 0.0)
         assert_eq!(v[1], 0.0);
         assert_eq!(v[3], 0.0);
         assert_eq!(v[6], 0.0);
@@ -1860,13 +985,11 @@ mod tests {
 
     #[test]
     fn test_so6_kelvin_mandel_trace_conservation() {
-        let r3 = [
-            1.0, 0.0, 0.0,
-            0.0, 0.0, -1.0,
-            0.0, 1.0, 0.0,
-        ];
+        let r3 = [1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 1.0, 0.0];
         let mut c_base = [0.0f64; 36];
-        for i in 0..6 { c_base[i * 6 + i] = (i + 1) as f64 * 2.5; }
+        for i in 0..6 {
+            c_base[i * 6 + i] = (i + 1) as f64 * 2.5;
+        }
 
         let mut m_out = [0.0f64; 36];
         let mut c_rot = [0.0f64; 36];
@@ -1887,29 +1010,25 @@ mod tests {
 
     #[test]
     fn test_morse_glitch_rejection_state_machine() {
-        let mut state = AstroSnailMorseState::default();
-        unsafe {
-            astrosnail_arena_init(core::ptr::addr_of_mut!(state) as *mut c_void, 64);
-        }
-        state.sigma_thresh = 4.0;
-        state.variance = 1.0;
-        state.noise_std = 1.0;
+        let mut state = AstroSnailMorseState {
+            sigma_thresh: 4.0,
+            variance: 1.0,
+            noise_std: 1.0,
+            ..Default::default()
+        };
 
         let mut status = 0i32;
         let mut update_applied = 0u32;
 
         unsafe {
-            // Nominal step
             morse_transient_gate_step_1d_f32(&mut state, 10.0, 1.0, &mut status, &mut update_applied);
             assert_eq!(status, ASTROSNAIL_MORSE_NOMINAL);
             assert_eq!(update_applied, 1);
 
-            // Large spike: 20.0 (diff = 10 > 4) -> pending_impulse
             morse_transient_gate_step_1d_f32(&mut state, 20.0, 2.0, &mut status, &mut update_applied);
             assert_eq!(status, ASTROSNAIL_MORSE_PENDING_IMPULSE);
             assert_eq!(update_applied, 0);
 
-            // Single-sample spike returns to baseline 10.1 -> glint_rejected
             morse_transient_gate_step_1d_f32(&mut state, 10.1, 3.0, &mut status, &mut update_applied);
             assert_eq!(status, ASTROSNAIL_MORSE_GLINT_REJECTED);
             assert_eq!(update_applied, 0);
@@ -1925,18 +1044,239 @@ mod tests {
         let mut p = [0.0f32; 16 * 24 * 24];
 
         unsafe {
-            // Null check
-            assert_eq!(cosmic_web_zslab_relax_f32(core::ptr::null(), c.as_ptr(), 4, 16, 24, 24, d.as_mut_ptr(), p.as_mut_ptr()), -1);
-            // Negative n_skewers
-            assert_eq!(cosmic_web_zslab_relax_f32(f.as_ptr(), c.as_ptr(), -1, 16, 24, 24, d.as_mut_ptr(), p.as_mut_ptr()), -1);
-            // Negative z_chunk
-            assert_eq!(cosmic_web_zslab_relax_f32(f.as_ptr(), c.as_ptr(), 4, -1, 24, 24, d.as_mut_ptr(), p.as_mut_ptr()), -1);
-            // n_skewers > 16
-            assert_eq!(cosmic_web_zslab_relax_f32(f.as_ptr(), c.as_ptr(), 20, 16, 24, 24, d.as_mut_ptr(), p.as_mut_ptr()), -1);
-            // z_chunk > 32
-            assert_eq!(cosmic_web_zslab_relax_f32(f.as_ptr(), c.as_ptr(), 4, 64, 24, 24, d.as_mut_ptr(), p.as_mut_ptr()), -1);
-            // Valid call succeeds
-            assert_eq!(cosmic_web_zslab_relax_f32(f.as_ptr(), c.as_ptr(), 4, 16, 24, 24, d.as_mut_ptr(), p.as_mut_ptr()), 0);
+            assert_eq!(
+                cosmic_web_zslab_relax_f32(
+                    core::ptr::null(),
+                    c.as_ptr(),
+                    4,
+                    16,
+                    24,
+                    24,
+                    d.as_mut_ptr(),
+                    p.as_mut_ptr()
+                ),
+                -1
+            );
+            assert_eq!(
+                cosmic_web_zslab_relax_f32(
+                    f.as_ptr(),
+                    c.as_ptr(),
+                    -1,
+                    16,
+                    24,
+                    24,
+                    d.as_mut_ptr(),
+                    p.as_mut_ptr()
+                ),
+                -1
+            );
+            assert_eq!(
+                cosmic_web_zslab_relax_f32(
+                    f.as_ptr(),
+                    c.as_ptr(),
+                    4,
+                    -1,
+                    24,
+                    24,
+                    d.as_mut_ptr(),
+                    p.as_mut_ptr()
+                ),
+                -1
+            );
+            assert_eq!(
+                cosmic_web_zslab_relax_f32(
+                    f.as_ptr(),
+                    c.as_ptr(),
+                    20,
+                    16,
+                    24,
+                    24,
+                    d.as_mut_ptr(),
+                    p.as_mut_ptr()
+                ),
+                -1
+            );
+            assert_eq!(
+                cosmic_web_zslab_relax_f32(
+                    f.as_ptr(),
+                    c.as_ptr(),
+                    4,
+                    64,
+                    24,
+                    24,
+                    d.as_mut_ptr(),
+                    p.as_mut_ptr()
+                ),
+                -1
+            );
+            let (nz, ny, nx) = if cfg!(miri) { (4, 4, 4) } else { (16, 24, 24) };
+            assert_eq!(
+                cosmic_web_zslab_relax_f32(
+                    f.as_ptr(),
+                    c.as_ptr(),
+                    4,
+                    nz,
+                    ny,
+                    nx,
+                    d.as_mut_ptr(),
+                    p.as_mut_ptr()
+                ),
+                0
+            );
+        }
+    }
+
+    #[test]
+    fn test_ffi_defensive_null_alignment_overlap_and_nan_boundaries() {
+        #[repr(align(64))]
+        struct AlignedScratch([u8; 512]);
+        let mut raw = AlignedScratch([0u8; 512]);
+        let base = raw.0.as_mut_ptr();
+        let mis_f32 = unsafe { base.add(1) as *mut f32 };
+        let mis_f64 = unsafe { base.add(1) as *mut f64 };
+        let mis_morse = unsafe { base.add(1) as *mut AstroSnailMorseState };
+
+        let mut buf_f32 = [1.0f32; 64];
+        let mut buf_u8 = [0u8; 64];
+        let r3_64 = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+        let mut c6_64 = [0.0f64; 36];
+        let mut m6_64 = [0.0f64; 36];
+
+        unsafe {
+            // Arena init null / too-small / misaligned
+            assert_eq!(astrosnail_arena_init(core::ptr::null_mut(), ASTROSNAIL_ARENA_TOTAL_BYTES), -1);
+            assert_eq!(astrosnail_arena_init(base as *mut c_void, 64), -1);
+            assert_eq!(
+                astrosnail_arena_init(base.add(1) as *mut c_void, ASTROSNAIL_ARENA_TOTAL_BYTES),
+                -2
+            );
+
+            // Misaligned pointers rejected
+            assert_eq!(compute_spatial_mad_floor_256_c(mis_f32, core::ptr::null(), 16), 0.0);
+            assert_eq!(
+                beltrami_morse_transient_gate_f32(
+                    mis_f32,
+                    core::ptr::null(),
+                    core::ptr::null(),
+                    4,
+                    4,
+                    buf_f32.as_mut_ptr(),
+                    core::ptr::null_mut(),
+                    core::ptr::null_mut()
+                ),
+                -1
+            );
+            assert_eq!(
+                morse_transient_gate_step_1d_f32(
+                    mis_morse,
+                    1.0,
+                    0.0,
+                    core::ptr::null_mut(),
+                    core::ptr::null_mut()
+                ),
+                -1
+            );
+            assert_eq!(
+                so6_kelvin_mandel_rotor_f64(
+                    mis_f64,
+                    c6_64.as_ptr(),
+                    m6_64.as_mut_ptr(),
+                    c6_64.as_mut_ptr(),
+                    core::ptr::null_mut()
+                ),
+                -1
+            );
+
+            // Overlapping buffers rejected (derive const/mut pointers from a single raw mut pointer for Miri Stacked Borrows)
+            let buf_ptr = buf_f32.as_mut_ptr();
+            let m6_ptr = m6_64.as_mut_ptr();
+            assert_eq!(
+                beltrami_morse_transient_gate_f32(
+                    buf_ptr as *const f32,
+                    core::ptr::null(),
+                    core::ptr::null(),
+                    4,
+                    4,
+                    buf_ptr,
+                    core::ptr::null_mut(),
+                    core::ptr::null_mut()
+                ),
+                -1
+            );
+            assert_eq!(
+                ephemeris_clock_nope_split_f32(
+                    buf_ptr as *const f32,
+                    16,
+                    0.8,
+                    buf_u8.as_mut_ptr(),
+                    buf_ptr
+                ),
+                -1
+            );
+            assert_eq!(
+                so8_skew_triad_step_f32(
+                    buf_ptr as *const f32,
+                    buf_ptr as *const f32,
+                    core::ptr::null(),
+                    8,
+                    0.1,
+                    buf_ptr
+                ),
+                -1
+            );
+            assert_eq!(
+                so6_kelvin_mandel_rotor_f64(
+                    r3_64.as_ptr(),
+                    c6_64.as_ptr(),
+                    m6_ptr,
+                    m6_ptr,
+                    core::ptr::null_mut()
+                ),
+                -1
+            );
+            assert_eq!(
+                retract_void_step0_homotopy_f32(
+                    buf_ptr as *const f32,
+                    core::ptr::null(),
+                    16,
+                    buf_ptr
+                ),
+                -1
+            );
+
+            // Non-finite scalar params rejected cleanly
+            let mut ox = 0.0f32;
+            let mut oy = 0.0f32;
+            let mut oz = 0.0f32;
+            assert_eq!(
+                beltrami_jet_poincare_step_f32(
+                    f32::NAN,
+                    0.0,
+                    0.0,
+                    1.0,
+                    1.0,
+                    1.0,
+                    0.0,
+                    0.0,
+                    1.0,
+                    &mut ox,
+                    &mut oy,
+                    &mut oz
+                ),
+                -1
+            );
+            let mut out_cas = [0.0f32; 8];
+            assert_eq!(
+                so8_astrometry_triad_cascade_f32(
+                    buf_f32.as_ptr(),
+                    1,
+                    buf_f32.as_ptr(),
+                    f32::INFINITY,
+                    out_cas.as_mut_ptr(),
+                    core::ptr::null_mut()
+                ),
+                -1
+            );
         }
     }
 }

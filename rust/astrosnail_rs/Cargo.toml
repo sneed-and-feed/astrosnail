@@ -28,3 +28,13 @@ opt-level = 3
 lto = true
 codegen-units = 1
 panic = "abort"
+
+[dev-dependencies]
+# Activate `std` on the crate itself ONLY during tests/integration-tests so
+# `cargo test --no-default-features` links cleanly while `cargo build --no-default-features --release`
+# remains 0-dependency `#![no_std]`.
+astrosnail_rs = { path = ".", features = ["std"] }
+# proptest with `std` only (no `fork`/`timeout`) so PBT runs identically on
+# native targets, under `--release`, and under Miri (`cfg(miri)`).
+# Keep `[dependencies]` empty so `#![no_std]` release builds remain 0-dependency.
+proptest = { version = "1.12", default-features = false, features = ["std"] }

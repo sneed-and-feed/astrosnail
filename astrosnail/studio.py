@@ -2,7 +2,7 @@
 astrosnail.studio
 =================
 Zero-install, single-file HTML5 3D Canvas observatory workstation bundler and CLI
-for sneed-and-feed/astrosnail (v0.2.1).
+for sneed-and-feed/astrosnail (v0.2.2).
 
 Exports studio/astrosnail_portable_studio.html:
 - 100% offline self-contained workstation operating via file://.
@@ -540,7 +540,7 @@ def generate_studio_html(
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>ASTROSNAIL // Portable Observatory Studio & 3D HTML5 Canvas Workstation (v0.2.1)</title>
+  <title>ASTROSNAIL // Portable Observatory Studio & 3D HTML5 Canvas Workstation (v0.2.2)</title>
   <style>
     /* -------------------------------------------------------------
        OBSERVATORY VOID DESIGN SYSTEM (MIL-STD-3009 Class B Dark Mode)
@@ -1128,7 +1128,7 @@ def generate_studio_html(
   <!-- Header Annunciator Strip -->
   <header class="annunciator-strip">
     <div class="brand-group">
-      <div class="brand-logo">ASTROSNAIL <span class="version-tag">v0.2.1</span></div>
+      <div class="brand-logo">ASTROSNAIL <span class="version-tag">v0.2.2</span></div>
       <div class="pill ok" id="pill-theorems">LEAN 4: 9/9 PASS</div>
       <div class="pill blue" id="pill-sram">SRAM: &lt; 1.50 MB</div>
       <div class="pill cyan" id="pill-drift">RADIAL DRIFT: 0.000e+00</div>
@@ -3417,7 +3417,7 @@ def generate_studio_html(
             cctx.fillRect(0, 0, comp.width, comp.height);
             cctx.fillStyle = "#00f0ff";
             cctx.font = "bold 13px monospace";
-            cctx.fillText(`ASTROSNAIL v0.2.1 // SCENARIO: ${{STATE.activeScenarioId}} // FRAME: ${{STATE.currentFrame}} // BOOST: ${{STATE.boost.toFixed(1)}}x`, 12, 22);
+            cctx.fillText(`ASTROSNAIL v0.2.2 // SCENARIO: ${{STATE.activeScenarioId}} // FRAME: ${{STATE.currentFrame}} // BOOST: ${{STATE.boost.toFixed(1)}}x`, 12, 22);
             cctx.drawImage(canvasA, 4, 34, qw, qh);
             cctx.drawImage(canvasB, qw + 8, 34, qw, qh);
             cctx.drawImage(canvasC, 4, qh + 38, qw, qh);

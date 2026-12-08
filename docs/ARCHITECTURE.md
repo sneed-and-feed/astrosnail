@@ -1,6 +1,6 @@
 # AstroSnail Architectural Specification & Mathematical Foundations
 
-Technical Architecture Whitepaper for `sneed-and-feed/astrosnail` (v0.2.1).
+Technical Architecture Whitepaper for `sneed-and-feed/astrosnail` (v0.2.2).
 
 ---
 

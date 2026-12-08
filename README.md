@@ -1,13 +1,14 @@
 # AstroSnail: Time-Domain Astrophysics Outlier Engine & 3D Cosmic-Web Workstation
 
-[![Version](https://img.shields.io/badge/version-0.2.1-blue.svg)](pyproject.toml)
+[![Version](https://img.shields.io/badge/version-0.2.2-blue.svg)](pyproject.toml)
 [![Lean 4 Verified](https://img.shields.io/badge/Lean_4-0_sorry-success.svg)](formalization/OcclusionTriad.lean)
 [![Rust Kernel](https://img.shields.io/badge/Rust_no__std-Quad--SIMD-orange.svg)](rust/astrosnail_rs/)
+[![Tier 1 Verified](https://img.shields.io/badge/Tier_1-Miri_0_UB_%7C_9_PBT_%7C_6%2F6_Mutants-00c853.svg?style=flat-square)](rust/astrosnail_rs/tests/pbt_invariants.rs)
 [![SRAM Budget](https://img.shields.io/badge/SRAM_Budget-<1.50_MB-brightgreen.svg)](include/astrosnail_core.h)
 [![GFM Math](https://img.shields.io/badge/GFM_Math-100%25_Compliant-blueviolet.svg)](scripts/audit_gfm_math.py)
 [![License](https://img.shields.io/badge/license-CC0--1.0-lightgrey.svg)](LICENSE)
 
-AstroSnail (`v0.2.1`) is a high-throughput time-domain sky-survey outlier engine, sub-pixel moving-body astrometry tracker, and 3D cosmic-web tomography workstation synced to [`triad-core`](https://github.com/sneed-and-feed/triad-core) and mathematically verified in Lean 4 ([`formalization/OcclusionTriad.lean`](formalization/OcclusionTriad.lean), `0 sorry`).
+AstroSnail (`v0.2.2`) is a high-throughput time-domain sky-survey outlier engine, sub-pixel moving-body astrometry tracker, and 3D cosmic-web tomography workstation synced to [`triad-core`](https://github.com/sneed-and-feed/triad-core), mathematically verified in Lean 4 ([`formalization/OcclusionTriad.lean`](formalization/OcclusionTriad.lean), `0 sorry`), and backed by a Tier 1 verified `#![no_std]` Rust Quad-SIMD kernel (`#![forbid(unsafe_code)]` `src/safe_core.rs`, isolated `src/simd.rs`, thin defensive 18-symbol C-ABI `src/lib.rs`, `15` lib/adv + `9` Lean-theorem PBT invariants in `tests/pbt_invariants.rs`, Miri `0` UB, `6/6` mutation kill rate, and a parallel `rust-miri-and-pbt` CI gate).
 
 ---
 
@@ -120,11 +121,13 @@ cd astrosnail
 pip install -e .
 ```
 
-To build the Rust SIMD kernel with release optimizations:
+To build and verify the Rust Tier 1 SIMD kernel (`15` lib/adv + `9` Lean-theorem PBT invariants, Miri `0` UB, `6/6` mutation audit):
 
 ```bash
-cd rust/astrosnail_rs
-cargo build --release
+cargo test --manifest-path rust/astrosnail_rs/Cargo.toml --release
+cargo +nightly miri test --manifest-path rust/astrosnail_rs/Cargo.toml --lib
+cargo +nightly miri test --manifest-path rust/astrosnail_rs/Cargo.toml --test pbt_invariants
+cargo build --manifest-path rust/astrosnail_rs/Cargo.toml --release
 ```
 
 ---
@@ -167,7 +170,11 @@ astrosnail/
 ├── docs/DISCOVERY_EXPEDITION.md
 ├── formalization/OcclusionTriad.lean
 ├── include/astrosnail_core.h
-├── rust/astrosnail_rs/src/lib.rs
+├── rust/astrosnail_rs/
+│   ├── src/lib.rs                  # 1,012,352 B AstroSnailArena & 18 hardened C-ABI shims
+│   ├── src/safe_core.rs            # #![forbid(unsafe_code)] pure safe-Rust operator core
+│   ├── src/simd.rs                 # Isolated target_feature-gated Quad-SIMD leaves
+│   └── tests/pbt_invariants.rs     # 9 Lean-theorem (2.1–2.9) & C-ABI property tests (Miri 0-UB)
 ├── astrosnail/
 │   ├── transients.py
 │   ├── astrometry.py
@@ -194,7 +201,7 @@ astrosnail/
   author       = {Cohen, Noah},
   title        = {AstroSnail: Time-Domain Astrophysics Outlier Engine and 3D Cosmic-Web Workstation},
   year         = {2026},
-  version      = {0.2.1},
+  version      = {0.2.2},
   url          = {https://github.com/sneed-and-feed/astrosnail}
 }
 ```

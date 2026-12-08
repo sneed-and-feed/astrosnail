@@ -479,11 +479,11 @@ def test_feature_16_documentation_honesty(repo_root: Path, docs_dir: Path):
 
 
 # =============================================================================
-# Feature 17: Version Synchronization (v0.2.1)
+# Feature 17: Version Synchronization (v0.2.2)
 # =============================================================================
 
 def test_feature_17_version_synchronization(repo_root: Path, astrosnail_dir: Path, rust_dir: Path):
-    """Verifies that version is synchronized to '0.2.1' across Cargo.toml, pyproject.toml,
+    """Verifies that version is synchronized to '0.2.2' across Cargo.toml, pyproject.toml,
     lakefile.toml, and astrosnail/__init__.py (Feature 17).
     """
     # astrosnail/__init__.py
@@ -501,9 +501,9 @@ def test_feature_17_version_synchronization(repo_root: Path, astrosnail_dir: Pat
     cargo_match = re.search(r'version\s*=\s*["\']([^"\']+)["\']', cargo_content)
     cargo_ver = cargo_match.group(1) if cargo_match else None
 
-    assert init_ver == "0.2.1", f"Feature 17 Violation: astrosnail/__init__.py version is '{init_ver}', expected '0.2.1'"
-    assert pyproject_ver == "0.2.1", f"Feature 17 Violation: pyproject.toml version is '{pyproject_ver}', expected '0.2.1'"
-    assert cargo_ver == "0.2.1", f"Feature 17 Violation: Cargo.toml version is '{cargo_ver}', expected '0.2.1'"
+    assert init_ver == "0.2.2", f"Feature 17 Violation: astrosnail/__init__.py version is '{init_ver}', expected '0.2.2'"
+    assert pyproject_ver == "0.2.2", f"Feature 17 Violation: pyproject.toml version is '{pyproject_ver}', expected '0.2.2'"
+    assert cargo_ver == "0.2.2", f"Feature 17 Violation: Cargo.toml version is '{cargo_ver}', expected '0.2.2'"
 
 
 # =============================================================================

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "astrosnail"
-version = "0.2.1"
+version = "0.2.2"
 description = "Time-domain sky-survey outlier engine, sub-pixel moving-body astrometry tracker, and 3D cosmic-web tomography workstation"
 readme = "README.md"
 authors = [

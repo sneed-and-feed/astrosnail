@@ -20,15 +20,18 @@ from __future__ import annotations
 
 import atexit
 from dataclasses import dataclass, field
+import hashlib
 import json
 import math
 import os
 from pathlib import Path
 import random
+import sqlite3
 import ssl
 import struct
+import threading
 import time
-from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple, Union
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple, Union
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -554,40 +557,265 @@ class TargetManifest:
 
 
 # ==============================================================================
-# 4. Resilient Survey Client (Windows SSL + Exponential Backoff)
+# 4. Clean-Room SQLite WAL 304 Cache & Resilient Survey Client (Verified TLS)
 # ==============================================================================
 
-class ResilientSurveyClient:
-    """Zero-dependency HTTP client with Windows Python 3.14 SSL handling and exponential backoff."""
+class SqliteHttpCache:
+    """Thread-safe SQLite WAL conditional HTTP cache (`ETag` / `If-Modified-Since` / `304`)."""
 
-    def __init__(self, user_agent: str = USER_AGENT, timeout: float = 15.0):
+    def __init__(self, db_path: Union[str, Path] = ":memory:") -> None:
+        self.db_path = str(db_path)
+        self._lock = threading.RLock()
+        if self.db_path != ":memory:":
+            Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
+        self._conn = sqlite3.connect(self.db_path, check_same_thread=False, timeout=15.0)
+        with self._lock:
+            self._conn.execute("PRAGMA journal_mode=WAL;")
+            self._conn.execute("PRAGMA synchronous=NORMAL;")
+            self._conn.execute("PRAGMA busy_timeout=5000;")
+            self._conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS http_cache (
+                    cache_key TEXT PRIMARY KEY,
+                    url TEXT NOT NULL,
+                    etag TEXT,
+                    last_modified TEXT,
+                    body BLOB NOT NULL,
+                    fetched_at REAL NOT NULL,
+                    hit_count INTEGER NOT NULL DEFAULT 0
+                )
+                """
+            )
+            self._conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_http_cache_fetched ON http_cache(fetched_at)"
+            )
+            self._conn.commit()
+
+    @staticmethod
+    def key_for(url: str) -> str:
+        return hashlib.sha256(url.encode("utf-8")).hexdigest()
+
+    def journal_mode(self) -> str:
+        with self._lock:
+            row = self._conn.execute("PRAGMA journal_mode;").fetchone()
+            return str(row[0]).lower() if row else ""
+
+    def get(self, url: str) -> Optional[Dict[str, Any]]:
+        key = self.key_for(url)
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT url, etag, last_modified, body, fetched_at, hit_count FROM http_cache WHERE cache_key = ?",
+                (key,),
+            ).fetchone()
+        if row is None:
+            return None
+        return {
+            "url": row[0],
+            "etag": row[1],
+            "last_modified": row[2],
+            "body": bytes(row[3]),
+            "fetched_at": float(row[4]),
+            "hit_count": int(row[5]),
+        }
+
+    def put(
+        self,
+        url: str,
+        body: bytes,
+        *,
+        etag: Optional[str] = None,
+        last_modified: Optional[str] = None,
+    ) -> None:
+        key = self.key_for(url)
+        now = time.time()
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO http_cache (cache_key, url, etag, last_modified, body, fetched_at, hit_count)
+                VALUES (?, ?, ?, ?, ?, ?, 0)
+                ON CONFLICT(cache_key) DO UPDATE SET
+                    url = excluded.url,
+                    etag = COALESCE(excluded.etag, http_cache.etag),
+                    last_modified = COALESCE(excluded.last_modified, http_cache.last_modified),
+                    body = excluded.body,
+                    fetched_at = excluded.fetched_at
+                """,
+                (key, url, etag, last_modified, sqlite3.Binary(body), now),
+            )
+            self._conn.commit()
+
+    def touch_revalidated(
+        self,
+        url: str,
+        *,
+        etag: Optional[str] = None,
+        last_modified: Optional[str] = None,
+    ) -> None:
+        key = self.key_for(url)
+        now = time.time()
+        with self._lock:
+            self._conn.execute(
+                """
+                UPDATE http_cache
+                SET fetched_at = ?,
+                    hit_count = hit_count + 1,
+                    etag = COALESCE(?, etag),
+                    last_modified = COALESCE(?, last_modified)
+                WHERE cache_key = ?
+                """,
+                (now, etag, last_modified, key),
+            )
+            self._conn.commit()
+
+    def close(self) -> None:
+        with self._lock:
+            self._conn.close()
+
+
+class ResilientSurveyClient:
+    """Zero-dependency HTTP client with verified TLS, SQLite WAL 304 cache, per-host locks, and backoff."""
+
+    def __init__(
+        self,
+        user_agent: str = USER_AGENT,
+        timeout: float = 15.0,
+        *,
+        allow_insecure_tls: bool = False,
+        ssl_context: Optional[ssl.SSLContext] = None,
+        cache_db_path: Optional[Union[str, Path]] = None,
+        enable_cache: bool = True,
+        sleep_fn: Callable[[float], None] = time.sleep,
+        opener: Optional[Callable[..., Any]] = None,
+    ):
         self.user_agent = user_agent
         self.timeout = timeout
-        self.ssl_context = ssl._create_unverified_context()
+        self.allow_insecure_tls = bool(allow_insecure_tls)
+        if ssl_context is not None:
+            self.ssl_context = ssl_context
+        elif self.allow_insecure_tls:
+            self.ssl_context = ssl._create_unverified_context()
+        else:
+            self.ssl_context = ssl.create_default_context()
 
-    def fetch_bytes(self, url: str, max_retries: int = 3) -> bytes:
-        headers = {"User-Agent": self.user_agent}
-        req = urllib.request.Request(url, headers=headers)
+        self._enable_cache = bool(enable_cache)
+        self._cache_db_path: Union[str, Path] = cache_db_path if cache_db_path is not None else ":memory:"
+        self._cache: Optional[SqliteHttpCache] = None
+        self._cache_init_lock = threading.Lock()
 
+        self._host_locks_guard = threading.Lock()
+        self._host_locks: Dict[str, threading.Lock] = {}
+
+        self._sleep = sleep_fn
+        self._custom_opener = opener
+        self._direct_opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({}),
+            urllib.request.HTTPSHandler(context=self.ssl_context),
+        )
+        self._env_opener = urllib.request.build_opener(
+            urllib.request.HTTPSHandler(context=self.ssl_context),
+        )
+        self.revalidated_304_count: int = 0
+
+    def _ensure_cache(self) -> Optional[SqliteHttpCache]:
+        if not self._enable_cache:
+            return None
+        if self._cache is None:
+            with self._cache_init_lock:
+                if self._cache is None:
+                    self._cache = SqliteHttpCache(self._cache_db_path)
+        return self._cache
+
+    def _lock_for_host(self, url: str) -> threading.Lock:
+        host = (urllib.parse.urlsplit(url).hostname or "default").lower()
+        with self._host_locks_guard:
+            lock = self._host_locks.get(host)
+            if lock is None:
+                lock = threading.Lock()
+                self._host_locks[host] = lock
+            return lock
+
+    def _open_request(self, req: urllib.request.Request) -> Any:
+        if self._custom_opener is not None:
+            return self._custom_opener(req, context=self.ssl_context, timeout=self.timeout)
+        host = (urllib.parse.urlsplit(req.full_url).hostname or "").lower()
+        if host in ("127.0.0.1", "localhost", "::1"):
+            return self._direct_opener.open(req, timeout=self.timeout)
+        return self._env_opener.open(req, timeout=self.timeout)
+
+    def fetch_bytes(self, url: str, max_retries: int = 3, *, bypass_cache: bool = False) -> bytes:
+        cache = None if bypass_cache else self._ensure_cache()
+        cached = cache.get(url) if cache is not None else None
+
+        headers: Dict[str, str] = {"User-Agent": self.user_agent}
+        if cached is not None:
+            if cached.get("etag"):
+                headers["If-None-Match"] = str(cached["etag"])
+            if cached.get("last_modified"):
+                headers["If-Modified-Since"] = str(cached["last_modified"])
+
+        host_lock = self._lock_for_host(url)
         last_exc: Optional[Exception] = None
         for attempt in range(max_retries + 1):
+            req = urllib.request.Request(url, headers=headers)
             try:
-                with urllib.request.urlopen(req, context=self.ssl_context, timeout=self.timeout) as resp:
-                    if resp.status == 200:
-                        return resp.read()
-                    elif resp.status in (429, 502, 503, 504):
-                        raise urllib.error.HTTPError(url, resp.status, "Transient server error", resp.headers, None)
-                    else:
-                        raise urllib.error.HTTPError(url, resp.status, "Permanent error", resp.headers, None)
+                with host_lock:
+                    with self._open_request(req) as resp:
+                        if resp.status == 200:
+                            payload = resp.read()
+                            if cache is not None:
+                                etag = resp.headers.get("ETag") if resp.headers else None
+                                last_mod = resp.headers.get("Last-Modified") if resp.headers else None
+                                cache.put(url, payload, etag=etag, last_modified=last_mod)
+                            return payload
+                        elif resp.status in (429, 502, 503, 504):
+                            raise urllib.error.HTTPError(url, resp.status, "Transient server error", resp.headers, None)
+                        else:
+                            raise urllib.error.HTTPError(url, resp.status, "Permanent error", resp.headers, None)
             except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError) as e:
+                if isinstance(e, urllib.error.HTTPError) and e.code == 304 and cached is not None:
+                    if cache is not None:
+                        new_etag = e.headers.get("ETag") if e.headers else None
+                        new_lm = e.headers.get("Last-Modified") if e.headers else None
+                        cache.touch_revalidated(url, etag=new_etag, last_modified=new_lm)
+                    self.revalidated_304_count += 1
+                    return cached["body"]
                 last_exc = e
                 if isinstance(e, urllib.error.HTTPError) and e.code in (400, 404):
                     raise
                 if attempt == max_retries:
                     break
                 delay = 0.5 * (2**attempt) + random.uniform(0.0, 0.5)
-                time.sleep(delay)
+                self._sleep(delay)
         raise RuntimeError(f"Failed to fetch {url} after {max_retries} retries: {last_exc}")
+
+    def fetch_to_file(
+        self,
+        url: str,
+        dest_path: Union[str, Path],
+        max_retries: int = 3,
+        *,
+        bypass_cache: bool = False,
+    ) -> Path:
+        """Fetch URL bytes with WAL 304 caching and write atomically via `.tmp` + `os.replace`."""
+        payload = self.fetch_bytes(url, max_retries=max_retries, bypass_cache=bypass_cache)
+        dest = Path(dest_path)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        temp_path = dest.with_suffix(f"{dest.suffix}.tmp.{os.getpid()}.{uuid_short()}")
+        try:
+            temp_path.write_bytes(payload)
+            os.replace(temp_path, dest)
+        finally:
+            if temp_path.exists():
+                try:
+                    temp_path.unlink()
+                except OSError:
+                    pass
+        return dest
+
+    def close(self) -> None:
+        if self._cache is not None:
+            self._cache.close()
+            self._cache = None
 
     def query_tap(self, query: str, max_retries: int = 3) -> List[Dict[str, Any]]:
         url = "https://exoplanetarchive.ipac.caltech.edu/TAP/sync"
@@ -1335,11 +1563,16 @@ class ExpeditionHarvester:
         cache_dir: Union[str, Path] = DEFAULT_CACHE_DIR,
         offline_mode: bool = False,
         seed: int = DEFAULT_SEED,
+        *,
+        allow_insecure_tls: bool = False,
     ):
         self.cache_dir = Path(cache_dir)
         self.offline_mode = offline_mode
         self.seed = seed
-        self.client = ResilientSurveyClient()
+        self.client = ResilientSurveyClient(
+            allow_insecure_tls=allow_insecure_tls,
+            cache_db_path=self.cache_dir / "manifests" / "http_cache.sqlite3",
+        )
         self.manifest_path = self.cache_dir / "manifests" / "expedition_manifest.json"
 
     def harvest(

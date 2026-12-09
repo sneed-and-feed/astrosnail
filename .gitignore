@@ -53,3 +53,7 @@ results/test_run*/
 results/*.fits
 results/*.csv
 data/expedition_cache/
+
+# Local tooling lockfiles & third-party license caches
+.licenses/
+uv.lock
